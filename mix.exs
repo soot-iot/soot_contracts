@@ -10,6 +10,8 @@ defmodule SootContracts.MixProject do
       version: @version,
       elixir: "~> 1.18",
       elixirc_paths: elixirc_paths(Mix.env()),
+      # Scripts run by test/integration/generated_app.sh, not by `mix test`.
+      test_ignore_filters: [&String.starts_with?(&1, "test/integration/")],
       start_permanent: Mix.env() == :prod,
       consolidate_protocols: Mix.env() == :prod,
       deps: deps(),
@@ -94,7 +96,6 @@ defmodule SootContracts.MixProject do
       {:dialyxir, "~> 1.4", only: [:dev, :test], runtime: false},
       {:ex_doc, "~> 0.40", only: [:dev], runtime: false},
       {:mix_audit, "~> 2.1", only: [:dev, :test], runtime: false},
-      {:simple_sat, "~> 0.1", only: [:dev, :test]},
       {:sobelow, "~> 0.19", only: [:dev, :test], runtime: false},
       {:usage_rules, "~> 1.3", only: [:dev], runtime: false}
     ]

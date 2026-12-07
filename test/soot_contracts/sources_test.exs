@@ -48,7 +48,7 @@ defmodule SootContracts.SourcesTest do
       for topic <- topics do
         assert topic.qos == 1
         assert topic.payload_format == :json
-        assert topic.acl == :tenant_isolated
+        assert topic.acl == :device_owned
       end
 
       # delta is only valid when computed and get is a request
@@ -220,7 +220,7 @@ defmodule SootContracts.SourcesTest do
                qos: 1,
                retain: true,
                payload_format: :json,
-               acl: :tenant_isolated,
+               acl: :device_owned,
                desired_attributes: [:led, :sample_rate],
                reported_attributes: [:led, :sample_rate, :uptime_s]
              }

@@ -224,7 +224,7 @@ defmodule SootContracts.BundleTest do
                  "qos" => 1,
                  "retain" => true,
                  "payload_format" => "json",
-                 "acl" => "tenant_isolated",
+                 "acl" => "device_owned",
                  "desired_attributes" => ["led", "sample_rate"],
                  "reported_attributes" => ["led", "sample_rate", "uptime_s"]
                }
