@@ -37,7 +37,43 @@ and the project adheres to semantic versioning.
 - The installer's notice claimed the endpoint was mounted when no router
   was found, and suggested `mix ash.codegen --name ...`.
 
+- `commands.json` listed the resource's `mqtt` actions, which the
+  backend serves, as if they were commands for the device. It now lists
+  the `command` declarations (`AshMqtt.BrokerConfig.command_descriptors/1`);
+  actions are in the new `actions.json`.
+- Certificates in `pki/trust_chain.pem` were joined without a newline
+  between `-----END CERTIFICATE-----` and the next block.
+- `pki/fingerprints.json` took each fingerprint from the CA record; it is
+  now computed from the certificate in the chain.
+- `Bundle.assemble/1` put any CA record into the trust chain, also a
+  revoked or rotated one, and skipped one without a certificate while
+  still listing its fingerprint. Both raise now.
+- `Publisher.publish!/2` was several independent writes: a failure half
+  way could leave no current bundle, and concurrent publishes two. With a
+  transactional data layer it is one transaction; see "One current
+  bundle" in `SootContracts.Publisher`.
+
 ### Changed
+- `shadow.json` entries also carry `topics` (the `desired`, `reported`,
+  `delta` and `get` topics with direction, qos and retain) and `acl`.
+- `commands.json` entries always have all nine keys of a command
+  descriptor (`reply_topic` and `reply_format` are `null` without a
+  reply; `reply_format` is new).
+- `pki/crl_url.txt` defaults to the URLs `AshPki.Plug.CRL` serves the
+  trust chain's CRLs at (`config :ash_pki, crl_base_url:`), one per
+  line. `:crl_url` / `--crl-url` replaces them; `crl_url: false` omits
+  the asset.
+- `mix soot.contracts.build` builds the trust chain from the signing CA
+  and its parents up to the root, instead of the signing CA alone.
+- The `BundleRow` extension adds the identities `unique_version` and, on
+  data layers with unique indexes, `one_current` (at most one row with
+  `status: :current`; a partial unique index on Postgres, for which the
+  extension sets `identity_wheres_to_sql`). An existing host needs
+  `mix ash.codegen` and a migration.
+- Follows soot_telemetry (server-set `tenant_id`/`device_id`, tenant
+  scope rules, authenticated-device assign, Arrow body validation),
+  ash_mqtt (real Ash actions, commands, shadow protocol) and ash_pki
+  (strict mTLS, CRL serving) as of their current `main`.
 - Elixir 1.20.5 / OTP 29.1.3; `elixir: "~> 1.18"`; Ash 3.39, Plug 1.20,
   Igniter 0.9. `x509` is a declared dependency.
 - `manifest.generated_at` is an ISO 8601 string (to the second by
@@ -67,9 +103,14 @@ and the project adheres to semantic versioning.
   `AshPki.Credo.NoAuthorizeFalse`, which ash_pki now ships.
 
 ### Added
-- `commands.json` entries carry the action's `acl` and, for
-  `reply: true` actions, `reply_topic` (`<topic>/reply/+`), following
-  ash_mqtt's action ACLs and reply-topic rule.
+- `actions.json`: the backend-served `mqtt` actions a device may call,
+  with the same keys as a command (`SootContracts.Sources.actions/1`).
+- `broker.json`: MQTT host, port, TLS and the identity a device connects
+  with, from `config :soot_contracts, broker: [host:, port:, tls:]` or
+  the `:broker` option of `Bundle.assemble/1`
+  (`SootContracts.Sources.broker/1`).
+- Concurrency checks in `test/integration/generated_app_check.exs`:
+  racing publishes, a failing publish, readers during publishes.
 - `SootContracts.Bundle.manifest_json/1`.
 - `test/soot_contracts/device_seam_test.exs`: `soot_device_protocol`'s
   contract refresher, bundle verifier, stream parser, Arrow encoder and

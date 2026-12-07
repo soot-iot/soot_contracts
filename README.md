@@ -3,12 +3,13 @@
 Builds, signs, stores and serves the **contract bundle**: the device's
 read-only view of what the backend declares. A device fetches it from
 `/.well-known/soot/contract` to learn which telemetry streams exist and
-what their schemas are, which MQTT topics, commands and shadows the
-backend declares, and which CA certificates to trust.
+what their schemas are, which MQTT topics, commands, actions and shadows
+the backend declares, where the MQTT broker is, and which CA certificates
+to trust.
 
 Depends on [`ash_pki`](https://github.com/soot-iot/ash_pki) (the signing
-CA), [`ash_mqtt`](https://github.com/soot-iot/ash_mqtt) (topic, action and
-shadow declarations), [`soot_telemetry`](https://github.com/soot-iot/soot_telemetry)
+CA), [`ash_mqtt`](https://github.com/soot-iot/ash_mqtt) (topic, command,
+action and shadow declarations), [`soot_telemetry`](https://github.com/soot-iot/soot_telemetry)
 (stream schemas) and [`soot_core`](https://github.com/soot-iot/soot_core).
 The device-side consumer is
 [`soot_device_protocol`](https://github.com/soot-iot/soot_device_protocol).
@@ -36,46 +37,252 @@ ca = ...  # an AshPki.CertificateAuthority record whose key can sign
 SootContracts.Bundle.assemble(
   mqtt_resources: [MyApp.Device, MyApp.DeviceShadow],
   telemetry_streams: [MyApp.Telemetry.Vibration],
-  trust_chain: [ca],
-  crl_url: "https://crl.example.com/root.crl"
+  trust_chain: [ca]
 )
 |> SootContracts.Bundle.sign(ca)
 |> SootContracts.Publisher.publish!(ca)
 ```
 
-or, for the common case of one signing CA that is also the trust chain:
+or, with the trust chain being the signing CA and its parents up to the
+root:
 
 ```sh
 mix soot.contracts.build \
       --signing-ca acme-root \
       --mqtt MyApp.Device --mqtt MyApp.DeviceShadow \
       --stream MyApp.Telemetry.Vibration \
-      [--crl-url https://crl.example.com/root.crl] \
       [--out priv/contracts/current]
 ```
 
 The bundle only contains the modules you name. Nothing is discovered
-automatically.
+automatically. The broker endpoint and the CRL URLs come from
+configuration:
+
+```elixir
+config :soot_contracts, broker: [host: "mqtt.example.com", port: 8883, tls: true]
+config :ash_pki, crl_base_url: "https://pki.example.com/crl"
+```
 
 ## Bundle layout
 
-A bundle is a manifest plus assets. Every asset is text.
+A bundle is a manifest plus assets. Every asset is text. The JSON assets
+are objects with sorted keys; a key is only ever added to these shapes,
+never renamed or removed, so a consumer should ignore keys it does not
+know.
 
-| path | contents |
-|---|---|
-| `topics.json` | `{"<Resource module>": [topic, ...]}`; each topic has `pattern`, `as`, `direction`, `qos`, `retain`, `payload_format`, `acl` |
-| `commands.json` | `{"<Resource module>": [action, ...]}` for resources that declare `mqtt` actions; each has `name`, `topic`, `reply`, `timeout` (ms), `payload_format`, `qos`, `acl`, and with `reply: true` also `reply_topic` (`<topic>/reply/+`) |
-| `shadow.json` | `{"<Resource module>": {...}}` for resources using `AshMqtt.Shadow`: `base`, `qos`, `retain`, `payload_format`, `desired_attributes`, `reported_attributes` |
-| `streams/<name>.json` | per stream: `name`, `schema_fingerprint`, `ingest_endpoint`, `sequence_field`, `tenant_scope`, `retention` |
-| `streams/<name>.arrow_schema` | per stream: the schema descriptor the fingerprint is computed from (JSON, see below) |
-| `pki/trust_chain.pem` | the certificates passed as `:trust_chain`, concatenated in the order given |
-| `pki/fingerprints.json` | `{"fingerprints": [...]}`: the SHA-256 fingerprints of those certificates |
-| `pki/crl_url.txt` | only with `:crl_url`: the URL and a newline |
+| path | present | contents |
+|---|---|---|
+| `topics.json` | always | plain MQTT topics, per resource |
+| `commands.json` | always | commands the backend sends and the device handles, per resource |
+| `actions.json` | always | requests the device sends and the backend serves, per resource |
+| `shadow.json` | always | device shadow declarations, per resource |
+| `broker.json` | when a broker is configured | how to connect to the MQTT broker |
+| `streams/<name>.json` | per stream | fingerprint, ingest endpoint, sequence field |
+| `streams/<name>.arrow_schema` | per stream | the schema descriptor (JSON) |
+| `pki/trust_chain.pem` | always | CA certificates, PEM |
+| `pki/fingerprints.json` | always | their SHA-256 fingerprints |
+| `pki/crl_url.txt` | when CRLs are published | where their CRLs are |
 
-Topic and action values that a declaration leaves to its `mqtt do ... end`
-section (`qos`, `retain`, `payload_format`, `acl`) are published resolved.
-Topic patterns keep their `:tenant_id` / `:device_id` placeholders; the
-device substitutes its own identity.
+The four MQTT assets are `{}` when no module passed as `:mqtt_resources`
+declares anything for them. Topic patterns keep their `:tenant_id` and
+`:device_id` placeholders: the device substitutes its own tenant id and
+device id. `direction` is always from the device's side: `inbound` means
+the device subscribes, `outbound` that it publishes. Values a declaration
+leaves to its `mqtt do ... end` section are published resolved.
+
+### `topics.json`
+
+```json
+{
+  "MyApp.Device": [
+    {
+      "pattern": "tenants/:tenant_id/devices/:device_id/up",
+      "as": "events_out",
+      "direction": "outbound",
+      "qos": 1,
+      "retain": false,
+      "payload_format": "json",
+      "acl": "tenant_isolated"
+    }
+  ]
+}
+```
+
+One entry per `topic` of the `mqtt` section, and four per `mqtt_shadow`
+section (the shadow topics, which `shadow.json` describes better).
+`direction` is `inbound`, `outbound` or `bidirectional`; `payload_format`
+is `json`, `cbor`, `arrow_ipc`, `opaque` or `empty`; `acl` is
+`tenant_isolated`, `device_owned`, `public_subscribe` or `public_publish`.
+Commands and actions are not listed here.
+
+### `commands.json`
+
+Commands are declared with `command` in the `mqtt` section. The backend
+publishes them (`AshMqtt.Runtime.send_command/6`); the device subscribes
+to `topic` and handles them.
+
+```json
+{
+  "MyApp.Device": [
+    {
+      "name": "reboot",
+      "topic": "tenants/:tenant_id/devices/:device_id/cmd/reboot",
+      "reply": false,
+      "reply_topic": null,
+      "timeout": 5000,
+      "payload_format": "json",
+      "reply_format": null,
+      "qos": 1,
+      "acl": "device_owned"
+    },
+    {
+      "name": "ping",
+      "topic": "tenants/:tenant_id/devices/:device_id/cmd/ping",
+      "reply": true,
+      "reply_topic": "tenants/:tenant_id/devices/:device_id/cmd/ping/reply/+",
+      "timeout": 1000,
+      "payload_format": "empty",
+      "reply_format": "cbor",
+      "qos": 0,
+      "acl": "tenant_isolated"
+    }
+  ]
+}
+```
+
+Each entry is `AshMqtt.BrokerConfig.command_descriptors/1` as it is, and
+every entry has all nine keys. Only resources that declare commands
+appear. With `reply: true` the request carries an MQTT 5 response topic
+`<topic>/reply/<id>` and correlation data; the device publishes its
+answer, in `reply_format`, to that response topic with the same
+correlation data. `reply_topic` is the pattern those response topics
+match, and what the device is allowed to publish to. `timeout` is how
+many milliseconds the backend waits. `payload_format` and `reply_format`
+are `json`, `cbor`, `arrow_ipc`, `opaque` or `empty` (no payload).
+
+### `actions.json`
+
+Actions are declared with `action` in the `mqtt` section and are Ash
+actions the backend runs (`AshMqtt.Runtime.Listener`). They are the
+other direction: the device publishes the request to `topic`.
+
+```json
+{
+  "MyApp.Device": [
+    {
+      "name": "claim_config",
+      "topic": "tenants/:tenant_id/devices/:device_id/config/claim",
+      "reply": true,
+      "reply_topic": "tenants/:tenant_id/devices/:device_id/config/claim/reply/+",
+      "timeout": 1000,
+      "payload_format": "cbor",
+      "reply_format": "cbor",
+      "qos": 0,
+      "acl": "device_owned"
+    }
+  ]
+}
+```
+
+The keys are the same nine as in `commands.json`. To get an answer from
+a `reply: true` action the device picks an id, subscribes to
+`<topic>/reply/<id>` (or to `reply_topic` once), and publishes the
+request with that topic as MQTT 5 response topic. The reply has the
+request's format, so `reply_format` equals `payload_format` (`json` or
+`cbor`), and both `reply_topic` and `reply_format` are `null` for an
+action without a reply. `timeout` is how long a caller should wait.
+
+### `shadow.json`
+
+```json
+{
+  "MyApp.DeviceShadow": {
+    "base": "tenants/:tenant_id/devices/:device_id/shadow",
+    "topics": {
+      "desired":  {"topic": "<base>/desired",  "direction": "inbound",  "qos": 1, "retain": true},
+      "delta":    {"topic": "<base>/delta",    "direction": "inbound",  "qos": 1, "retain": false},
+      "reported": {"topic": "<base>/reported", "direction": "outbound", "qos": 1, "retain": true},
+      "get":      {"topic": "<base>/get",      "direction": "outbound", "qos": 1, "retain": false}
+    },
+    "qos": 1,
+    "retain": true,
+    "payload_format": "json",
+    "acl": "tenant_isolated",
+    "desired_attributes": ["led", "sample_rate"],
+    "reported_attributes": ["led", "sample_rate", "uptime_s"]
+  }
+}
+```
+
+One entry per resource with an `mqtt_shadow` section (`topic` values are
+written out in full in the asset). This is the protocol of
+`AshMqtt.Runtime.ShadowListener`: the device subscribes to `desired` (the
+complete desired state) and `delta` (the desired attributes whose
+reported value differs), publishes its complete state to `reported`, and
+publishes to `get` to be sent the desired state. `retain` at the top is
+the section's setting and applies to `desired` and `reported`; `delta`
+and `get` are never retained. `payload_format` is `json` or `cbor`. The
+attribute lists name what the backend sends on `desired`/`delta` and
+accepts on `reported`; an empty list means any attribute.
+
+### `broker.json`
+
+```json
+{
+  "host": "mqtt.example.com",
+  "port": 8883,
+  "tls": true,
+  "client_certificate": true,
+  "mqtt_version": 5,
+  "client_id": "device_id",
+  "username": "tenant_id"
+}
+```
+
+From configuration (or the `:broker` option of `Bundle.assemble/1`):
+
+```elixir
+config :soot_contracts, broker: [host: "mqtt.example.com", port: 8883, tls: true]
+```
+
+`host` is required; `tls` defaults to `true` and `port` to `8883` with
+TLS and `1883` without. Without the configuration the asset is absent.
+The other four values are fixed, because the broker rules `ash_mqtt`
+generates depend on them: the device connects with MQTT 5, presents its
+enrolled client certificate when `tls` is `true`
+(`client_certificate`), uses its device id as MQTT client id and its
+tenant id as MQTT username. Those are the two values the
+`:device_id` and `:tenant_id` placeholders of every topic stand for. The
+server certificate is verified against `pki/trust_chain.pem`.
+
+### Trust material
+
+`pki/trust_chain.pem` holds the certificates of the certificate
+authorities passed as `:trust_chain`, in the order given, each PEM block
+ending in a newline. `mix soot.contracts.build` passes the signing CA
+followed by its parents up to the root. An authority that is not
+`:active` (rotated or revoked) or has no certificate makes
+`Bundle.assemble/1` raise.
+
+`pki/fingerprints.json` is `{"fingerprints": ["<hex>", ...]}`: the
+lowercase hex SHA-256 of each certificate's DER encoding, in the same
+order, computed from the certificates in the PEM.
+
+`pki/crl_url.txt` has one URL per line. By default these are the CRL
+distribution points of the trust-chain authorities, in the same order:
+`<crl_base_url>/<ca id>.crl`, where `AshPki.Plug.CRL` serves the DER CRL
+and which `ash_pki` writes into every certificate the authority issues.
+That needs
+
+```elixir
+config :ash_pki, crl_base_url: "https://pki.example.com/crl"
+```
+
+and without it the asset is absent. `crl_url: "https://..."` (or a list;
+`--crl-url` on the mix task) replaces the derived URLs for CRLs published
+elsewhere, and `crl_url: false` leaves the asset out. A CRL only exists
+at its URL once `AshPki.RevocationList.publish/1` has run for the
+authority.
 
 ### Telemetry streams
 
@@ -161,7 +368,15 @@ as a `BundleRow` with status `:current`; the previous current row becomes
 `:superseded`. Publishing the current fingerprint again is a no-op;
 publishing an older fingerprint again (a rollback) makes that row current
 again. `BundleRow.retire/2` marks a row `:retired`; nothing calls it for
-you. Publishing is not transactional, so run it from one place.
+you.
+
+On Postgres a publish is one transaction and there is one current bundle
+at a time, enforced by a partial unique index (identity `one_current`;
+`fingerprint` and `version` are unique too). A publish that fails leaves
+the previous bundle current, readers never see a moment without a current
+bundle, and concurrent publishes run one after another: the last to
+commit is current. The ETS default has neither transactions nor unique
+indexes, so publish from one process there.
 
 `SootContracts.BundleRow` is an ETS-backed default so the library runs
 without a database. The schema lives in the
@@ -174,7 +389,9 @@ domains (so `mix ash.codegen` creates the table), and registers it:
 config :soot_contracts, bundle_row: MyApp.BundleRow
 ```
 
-The installer generates all three.
+The installer generates all three. The extension adds the
+`identity_wheres_to_sql` entry AshPostgres needs for the `one_current`
+index, so the host resource's `postgres` block only names table and repo.
 
 Manifest and assets are stored as map attributes (`jsonb` on Postgres),
 which is why assets must be text.

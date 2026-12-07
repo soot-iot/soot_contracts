@@ -86,9 +86,56 @@ defmodule SootContracts.Resource.BundleRow.Transformers.Inject do
   end
 
   defp add_identities(dsl_state, domain) do
-    Builder.add_new_identity(dsl_state, :unique_fingerprint, [:fingerprint],
-      pre_check_with: domain
-    )
+    with {:ok, dsl_state} <-
+           Builder.add_new_identity(dsl_state, :unique_fingerprint, [:fingerprint],
+             pre_check_with: domain
+           ),
+         {:ok, dsl_state} <-
+           Builder.add_new_identity(dsl_state, :unique_version, [:version],
+             pre_check_with: domain
+           ) do
+      add_one_current_identity(dsl_state)
+    end
+  end
+
+  # At most one row is current. On a data layer with unique indexes
+  # (Postgres: a partial index) this is what makes concurrent publishes
+  # safe: see SootContracts.Publisher. The data layers below have no
+  # indexes, and Ash's read-before-write check for them does not apply
+  # an identity's `where`, so the identity is left out there.
+  @no_unique_indexes [Ash.DataLayer.Ets, Ash.DataLayer.Mnesia, Ash.DataLayer.Simple]
+
+  defp add_one_current_identity(dsl_state) do
+    require Ash.Expr
+
+    if Transformer.get_persisted(dsl_state, :data_layer) in @no_unique_indexes do
+      {:ok, dsl_state}
+    else
+      with {:ok, dsl_state} <-
+             Builder.add_new_identity(dsl_state, :one_current, [:status],
+               where: Ash.Expr.expr(status == :current)
+             ) do
+        {:ok, put_postgres_identity_where(dsl_state)}
+      end
+    end
+  end
+
+  # AshPostgres needs the SQL of an identity's `where` spelled out to
+  # create the partial index. Supplied here so a host resource does not
+  # have to; one that sets its own entry keeps it.
+  defp put_postgres_identity_where(dsl_state) do
+    if Transformer.get_persisted(dsl_state, :data_layer) == AshPostgres.DataLayer do
+      wheres = Transformer.get_option(dsl_state, [:postgres], :identity_wheres_to_sql) || []
+
+      Transformer.set_option(
+        dsl_state,
+        [:postgres],
+        :identity_wheres_to_sql,
+        Keyword.put_new(wheres, :one_current, "status = 'current'")
+      )
+    else
+      dsl_state
+    end
   end
 
   defp add_relationships(dsl_state, ca_module) do

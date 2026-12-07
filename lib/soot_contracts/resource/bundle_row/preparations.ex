@@ -20,8 +20,9 @@ defmodule SootContracts.Resource.BundleRow.Preparations do
 
     @impl true
     def prepare(query, _opts, _context) do
-      # The publisher keeps one row current. Should two ever be (two
-      # publishes racing), serve the newer instead of failing the read.
+      # The `one_current` identity keeps one row current. A data layer
+      # that cannot enforce it (ETS, under concurrent publishes) could
+      # end up with two: serve the newer instead of failing the read.
       query
       |> Ash.Query.filter(status == :current)
       |> Ash.Query.sort(version: :desc)
