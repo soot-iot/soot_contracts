@@ -34,7 +34,7 @@ defmodule Mix.Tasks.Soot.Contracts.Build do
     {opts, _} = OptionParser.parse!(args, strict: @switches)
 
     ca_name = Keyword.fetch!(opts, :signing_ca)
-    {:ok, ca} = AshPki.CertificateAuthority.get_by_name(ca_name)
+    ca = fetch_ca!(ca_name)
 
     mqtt = opts |> Keyword.get_values(:mqtt) |> Enum.map(&load_module/1)
     streams = opts |> Keyword.get_values(:stream) |> Enum.map(&load_module/1)
@@ -59,6 +59,15 @@ defmodule Mix.Tasks.Soot.Contracts.Build do
       dir ->
         write_to_disk(signed, dir)
         Mix.shell().info("    assets written to #{dir}")
+    end
+  end
+
+  defp fetch_ca!(name) do
+    case AshPki.certificate_authority().get_by_name(name,
+           actor: AshPki.Actors.system(:trust_loader)
+         ) do
+      {:ok, %_{} = ca} -> ca
+      _ -> Mix.raise("no certificate authority named #{inspect(name)}")
     end
   end
 

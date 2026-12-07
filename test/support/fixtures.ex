@@ -83,8 +83,8 @@ defmodule SootContracts.Test.Fixtures.Vibration do
     fields do
       field :ts, :timestamp_us, required: true
       field :ingest_ts, :timestamp_us, server_set: true
-      field :device_id, :string, dictionary: true
-      field :tenant_id, :string, dictionary: true, server_set: true
+      field :device_id, :string, dictionary: true, required: true
+      field :tenant_id, :string, dictionary: true, server_set: true, required: true
       field :axis_x, :float32
       field :sequence, :uint64, monotonic: true
     end
@@ -104,7 +104,8 @@ defmodule SootContracts.Test.Helpers do
       AshPki.CertificateAuthority.create_root(
         name,
         "/CN=#{name}/O=SootContracts Test",
-        %{validity_days: 365}
+        %{validity_days: 365},
+        authorize?: false
       )
 
     ca

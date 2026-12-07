@@ -2,13 +2,13 @@ defmodule SootContracts.MixProject do
   use Mix.Project
 
   @version "0.1.0"
-  @source_url "https://github.com/lawik/soot_contracts"
+  @source_url "https://github.com/soot-iot/soot_contracts"
 
   def project do
     [
       app: :soot_contracts,
       version: @version,
-      elixir: "~> 1.16",
+      elixir: "~> 1.18",
       elixirc_paths: elixirc_paths(Mix.env()),
       start_permanent: Mix.env() == :prod,
       consolidate_protocols: Mix.env() == :prod,
@@ -74,23 +74,23 @@ defmodule SootContracts.MixProject do
 
   defp deps do
     [
-      {:ash, "~> 3.24"},
-      {:ash_pki, github: "soot-iot/ash_pki", branch: "main", override: true},
-      {:soot_core, github: "soot-iot/soot_core", branch: "main", override: true},
-      {:ash_mqtt, github: "soot-iot/ash_mqtt", branch: "main", override: true},
-      {:soot_telemetry, github: "soot-iot/soot_telemetry", branch: "main", override: true},
-      {:plug, "~> 1.19"},
+      {:ash, "~> 3.39"},
+      {:ash_pki, github: "soot-iot/ash_pki", branch: "main"},
+      {:soot_core, github: "soot-iot/soot_core", branch: "main"},
+      {:ash_mqtt, github: "soot-iot/ash_mqtt", branch: "main"},
+      {:soot_telemetry, github: "soot-iot/soot_telemetry", branch: "main"},
+      {:plug, "~> 1.20"},
       {:jason, "~> 1.4"},
-      {:igniter, "~> 0.6", optional: true},
+      {:igniter, "~> 0.9", optional: true},
 
       # Dev / test
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:dialyxir, "~> 1.4", only: [:dev, :test], runtime: false},
-      {:ex_doc, "~> 0.34", only: [:dev], runtime: false},
+      {:ex_doc, "~> 0.40", only: [:dev], runtime: false},
       {:mix_audit, "~> 2.1", only: [:dev, :test], runtime: false},
       {:simple_sat, "~> 0.1", only: [:dev, :test]},
-      {:sobelow, "~> 0.13", only: [:dev, :test], runtime: false},
-      {:usage_rules, "~> 1.2", only: [:dev], runtime: false}
+      {:sobelow, "~> 0.19", only: [:dev, :test], runtime: false},
+      {:usage_rules, "~> 1.3", only: [:dev], runtime: false}
     ]
   end
 end
