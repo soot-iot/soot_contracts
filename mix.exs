@@ -34,8 +34,7 @@ defmodule SootContracts.MixProject do
 
   def application do
     [
-      extra_applications: [:logger, :public_key],
-      mod: {SootContracts.Application, []}
+      extra_applications: [:logger, :public_key]
     ]
   end
 
@@ -79,9 +78,16 @@ defmodule SootContracts.MixProject do
       {:soot_core, github: "soot-iot/soot_core", branch: "main"},
       {:ash_mqtt, github: "soot-iot/ash_mqtt", branch: "main"},
       {:soot_telemetry, github: "soot-iot/soot_telemetry", branch: "main"},
+      {:x509, "~> 0.9"},
       {:plug, "~> 1.20"},
       {:jason, "~> 1.4"},
       {:igniter, "~> 0.9", optional: true},
+
+      # Test only: the device-side consumer of the bundle. The seam tests
+      # run its parser, verifier and refresher against what this library
+      # publishes.
+      {:soot_device_protocol,
+       github: "soot-iot/soot_device_protocol", branch: "main", only: :test, runtime: false},
 
       # Dev / test
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
