@@ -23,7 +23,10 @@ mix igniter.install soot_contracts@github:soot-iot/soot_contracts
 `mix soot_contracts.install` (see its docs) generates an
 AshPostgres-backed `BundleRow` resource and the `<App>.Contracts` domain
 that lists it, and mounts the plug in the router scope that pipes
-through `:device_mtls`. It is also composed by `mix soot.install`.
+through `:device_mtls`. When it generated the resource it finishes with
+`mix ash.codegen install_soot_contracts`, which writes the migration for
+`bundle_rows`; a re-run writes none. It is also composed by
+`mix soot.install`.
 
 A host that compiles Ash resources needs
 `config :ash, default_string_length_count: :codepoints`; the installer

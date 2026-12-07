@@ -6,9 +6,11 @@
 #   DATABASE_URL=ecto://postgres:postgres@127.0.0.1:5432/soot_contracts_generated_app \
 #     test/integration/generated_app.sh
 #
-# Creates a throwaway Mix project in a temp directory that depends on this
-# checkout, runs `mix ash_pki.install` and `mix soot_contracts.install`,
-# generates and runs the migrations, creates a CA, publishes a bundle
+# Creates a throwaway Mix project in a temp directory whose only
+# dependencies are this checkout and igniter (no ash_postgres, no config:
+# the installers have to bring all of that), runs `mix ash_pki.install`
+# and `mix soot_contracts.install`, runs the migrations they generated,
+# runs the installer again, creates a CA, publishes a bundle
 # with `mix soot.contracts.build`, and then runs
 # test/integration/generated_app_check.exs inside the app, in a separate
 # BEAM, so everything it sees comes from Postgres. The database named in
@@ -31,6 +33,7 @@ cleanup() {
 trap cleanup EXIT
 
 step() { printf '\n==> %s\n' "$*"; }
+fail() { echo "FAILED: $*"; exit 1; }
 
 step "Generating host application in $app"
 (cd "$work" && mix new contracts_host --sup >/dev/null)
@@ -51,9 +54,7 @@ defmodule ContractsHost.MixProject do
   defp deps do
     [
       {:soot_contracts, path: "$repo"},
-      {:ash_postgres, "~> 2.6"},
-      {:igniter, "~> 0.9"},
-      {:simple_sat, "~> 0.1"}
+      {:igniter, "~> 0.9"}
     ]
   end
 end
@@ -84,14 +85,6 @@ defmodule ContractsHost.Vibration do
 end
 STREAM
 
-# `mix ash_pki.install` runs first and its generated resources do not
-# compile without this setting.
-mkdir -p config
-cat > config/config.exs <<'CONFIG'
-import Config
-config :ash, default_string_length_count: :codepoints
-CONFIG
-
 mix deps.get >/dev/null
 
 step "mix ash_pki.install, mix soot_contracts.install"
@@ -114,20 +107,37 @@ config :ash_pki, crl_base_url: "https://pki.example.com/crl"
 config :soot_contracts, broker: [host: "mqtt.example.com", port: 8883, tls: true]
 CONFIG
 
-# Each installer composes `ash_postgres.install`, which runs
-# `mix ash.codegen initialize`; run one after the other that leaves two
-# migrations with the same name. Start over and generate them in one go.
-rm -rf priv/repo/migrations priv/resource_snapshots
-
-step "mix ash.codegen (must produce the bundle_rows table)"
-mix ash.codegen install_soot_contracts
-grep -rq "create table(:bundle_rows" priv/repo/migrations ||
-  { echo "no migration creates table bundle_rows"; exit 1; }
-grep -rq "bundle_rows_one_current_index" priv/repo/migrations ||
-  { echo "no migration creates the one-current unique index"; exit 1; }
+# Each installer composes `ash_postgres.install`, which queues
+# `mix ash.codegen initialize`; two migrations of that name would not
+# run. Each installer names its own instead.
+step "The installers' codegen: install_ash_pki, then install_soot_contracts with bundle_rows"
+ls priv/repo/migrations/*_install_ash_pki.exs >/dev/null ||
+  fail "no migration named install_ash_pki: $(ls priv/repo/migrations 2>/dev/null)"
+ls priv/repo/migrations/*_install_soot_contracts.exs >/dev/null ||
+  fail "no migration named install_soot_contracts: $(ls priv/repo/migrations)"
+if ls priv/repo/migrations | grep -v -E '_install_(ash_pki|soot_contracts)(_extensions_[0-9]+)?\.exs$'; then
+  fail "migrations not named after the two installers"
+fi
+grep -q "create table(:bundle_rows" priv/repo/migrations/*_install_soot_contracts.exs ||
+  fail "install_soot_contracts does not create table bundle_rows"
+grep -q "bundle_rows_one_current_index" priv/repo/migrations/*_install_soot_contracts.exs ||
+  fail "install_soot_contracts does not create the one-current unique index"
+empty="$(find . -path ./deps -prune -o -path ./_build -prune -o -type f -empty -print)"
+test -z "$empty" || fail "empty files generated: $empty"
+test -s priv/contracts/.gitkeep || fail "priv/contracts/.gitkeep was not written"
 
 step "mix ash.setup"
 mix ash.setup
+
+step "mix ash.codegen --check (nothing left to generate)"
+mix ash.codegen --check
+
+step "running the installer again changes nothing and generates no migration"
+before="$(find lib config priv mix.exs .formatter.exs -type f | sort | xargs cat | sha256sum)"
+mix soot_contracts.install --yes >/dev/null
+after="$(find lib config priv mix.exs .formatter.exs -type f | sort | xargs cat | sha256sum)"
+test "$before" = "$after" || fail "second installer run changed files"
+mix ash.codegen --check
 
 step "mix ash_pki.init"
 mix ash_pki.init --out priv/pki >/dev/null
@@ -171,5 +181,22 @@ test "$(cat priv/contracts/current/pki/crl_url.txt)" = "https://crl.example.com/
 
 step "Checks inside the application (separate BEAM: rows come from Postgres)"
 mix run "$repo/test/integration/generated_app_check.exs" "$first" "$second"
+
+# Last, because it rewrites the schema: a resource that is gone (file,
+# snapshot and table) is generated again by the installer, and the
+# migration for it must not reuse the name of the first one, or Ecto
+# refuses to migrate at all.
+step "re-installing after the generated resource was deleted: a second, differently named migration"
+rm lib/contracts_host/bundle_row.ex
+rm -rf priv/resource_snapshots/repo/bundle_rows
+mix run -e 'ContractsHost.Repo.query!("DROP TABLE bundle_rows")'
+mix soot_contracts.install --yes >/dev/null
+test -f lib/contracts_host/bundle_row.ex || fail "installer did not generate BundleRow again"
+ls priv/repo/migrations/*_install_soot_contracts_2.exs >/dev/null ||
+  fail "no migration named install_soot_contracts_2: $(ls priv/repo/migrations)"
+test "$(ls priv/repo/migrations/*_install_soot_contracts.exs | wc -l)" = 1 ||
+  fail "two migrations named install_soot_contracts"
+mix ash.migrate
+mix ash.codegen --check
 
 step "generated app OK"

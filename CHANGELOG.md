@@ -6,6 +6,20 @@ and the project adheres to semantic versioning.
 
 ## [Unreleased]
 
+### Fixed
+- `mix soot_contracts.install` left the project without a migration for
+  `bundle_rows` unless `mix ash.codegen` was run by hand, and run after
+  another installer it left two migrations named `initialize`, which do
+  not run. It now queues one `mix ash.codegen install_soot_contracts`
+  when (and only when) it generated the resource, drops the
+  `initialize` that `ash_postgres.install` queues, and picks
+  `install_soot_contracts_2`, `_3`, ... when a migration with the name
+  exists already. Run directly in a project without `:ash_postgres` it
+  adds and fetches the dependency (and declares it in `installs:` for
+  `mix igniter.install`) instead of generating a resource that cannot
+  compile. `priv/contracts/.gitkeep` was never written (Igniter skips
+  empty files); it has a line of content now.
+
 ### Security
 - `mix soot.contracts.build` read the signing CA as ash_pki's
   `:trust_loader` system actor, the only reason that actor was allowed

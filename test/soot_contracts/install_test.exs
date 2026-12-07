@@ -48,34 +48,35 @@ defmodule Mix.Tasks.SootContracts.InstallTest do
     Rewrite.Source.get(igniter.rewrite.sources["lib/test_web/router.ex"], :content)
   end
 
-  defp project_with_router do
+  defp project_with_router(extra_files \\ %{}) do
     test_project(
-      files: %{
-        "lib/test_web/router.ex" => """
-        defmodule TestWeb.Router do
-          use Phoenix.Router
+      files:
+        Map.merge(extra_files, %{
+          "lib/test_web/router.ex" => """
+          defmodule TestWeb.Router do
+            use Phoenix.Router
 
-          pipeline :device_mtls do
-            plug AshPki.Plug.MTLS, require_known_certificate: true
-          end
+            pipeline :device_mtls do
+              plug AshPki.Plug.MTLS, require_known_certificate: true
+            end
 
-          scope "/" do
-            pipe_through :device_mtls
+            scope "/" do
+              pipe_through :device_mtls
 
-            forward "/enroll", SootCore.Plug.Enroll
-          end
-        end
-        """,
-        "lib/test_web.ex" => """
-        defmodule TestWeb do
-          def router do
-            quote do
-              use Phoenix.Router
+              forward "/enroll", SootCore.Plug.Enroll
             end
           end
-        end
-        """
-      }
+          """,
+          "lib/test_web.ex" => """
+          defmodule TestWeb do
+            def router do
+              quote do
+                use Phoenix.Router
+              end
+            end
+          end
+          """
+        })
     )
   end
 
@@ -103,6 +104,67 @@ defmodule Mix.Tasks.SootContracts.InstallTest do
     test "composes ash_postgres.install" do
       info = Mix.Tasks.SootContracts.Install.info([], nil)
       assert info.composes == ["ash_postgres.install"]
+    end
+
+    test "has igniter.install fetch ash_postgres first" do
+      info = Mix.Tasks.SootContracts.Install.info([], nil)
+      assert [{:ash_postgres, _}] = info.installs
+    end
+  end
+
+  describe "codegen" do
+    defp queued_codegen(igniter) do
+      for {"ash.codegen", args} <- igniter.tasks, do: args
+    end
+
+    test "queues one codegen named after this installer" do
+      igniter = Igniter.compose_task(project_with_router(), "soot_contracts.install", [])
+      assert queued_codegen(igniter) == [["install_soot_contracts"]]
+    end
+
+    test "takes the `initialize` of ash_postgres.install out and stands in for earlier names" do
+      igniter =
+        project_with_router()
+        |> Igniter.add_task("ash.codegen", ["initialize_and_install_ash_pki"])
+        |> Igniter.compose_task("soot_contracts.install", [])
+
+      assert queued_codegen(igniter) == [["install_soot_contracts"]]
+    end
+
+    test "running it again queues nothing, and leaves what others queued" do
+      installed =
+        project_with_router()
+        |> Igniter.compose_task("soot_contracts.install", [])
+        |> apply_igniter!()
+
+      assert installed |> Igniter.compose_task("soot_contracts.install", []) |> queued_codegen() ==
+               []
+
+      assert installed
+             |> Igniter.add_task("ash.codegen", ["initialize"])
+             |> Igniter.add_task("ash.codegen", ["install_other"])
+             |> Igniter.compose_task("soot_contracts.install", [])
+             |> queued_codegen() == [["install_other"]]
+    end
+
+    test "generating the resource when a migration already carries the name: a suffix" do
+      queued = fn names ->
+        names
+        |> Map.new(&{"priv/repo/migrations/#{&1}.exs", "# migration\n"})
+        |> project_with_router()
+        |> Igniter.compose_task("soot_contracts.install", [])
+        |> queued_codegen()
+      end
+
+      assert queued.(["20260101000000_install_soot_contracts_extensions_1"]) ==
+               [["install_soot_contracts"]]
+
+      assert queued.(["20260101000001_install_soot_contracts"]) == [["install_soot_contracts_2"]]
+
+      assert queued.([
+               "20260101000001_install_soot_contracts",
+               "20260201000000_install_soot_contracts_2"
+             ]) == [["install_soot_contracts_3"]]
     end
   end
 
@@ -170,10 +232,11 @@ defmodule Mix.Tasks.SootContracts.InstallTest do
   end
 
   describe "contracts output directory" do
-    test "creates priv/contracts/.gitkeep" do
-      project_with_router()
-      |> Igniter.compose_task("soot_contracts.install", [])
-      |> assert_creates("priv/contracts/.gitkeep")
+    test "creates priv/contracts/.gitkeep, with content (Igniter writes no empty file)" do
+      igniter = Igniter.compose_task(project_with_router(), "soot_contracts.install", [])
+
+      assert_creates(igniter, "priv/contracts/.gitkeep")
+      assert generated_source(igniter, "priv/contracts/.gitkeep") =~ "soot.contracts.build"
     end
   end
 
@@ -265,7 +328,7 @@ defmodule Mix.Tasks.SootContracts.InstallTest do
       assert Enum.any?(igniter.notices, &(&1 =~ "mix soot.contracts.build --signing-ca"))
     end
 
-    test "notice mentions ash.codegen + ash.setup" do
+    test "notice mentions the codegen it ran and ash.setup" do
       igniter =
         project_with_router()
         |> Igniter.compose_task("soot_contracts.install", [])
