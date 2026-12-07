@@ -1,79 +1,115 @@
 defmodule SootContracts.Publisher do
   @moduledoc """
-  Persist an in-memory bundle as a `SootContracts.BundleRow`.
+  Persist a signed bundle as the current `BundleRow`.
 
       bundle |> SootContracts.Bundle.sign(ca) |> SootContracts.Publisher.publish!(ca)
 
-  - Inserts the new row with `status: :current`.
-  - Marks the previous current row as `:superseded`.
-  - Idempotent on fingerprint: a re-publish of the same fingerprint
-    returns the existing row.
+  - A new fingerprint is inserted with `status: :current` and the next
+    version number; the previous current row becomes `:superseded`.
+  - Publishing the fingerprint that is already current returns the
+    existing row unchanged.
+  - Publishing a fingerprint that was published before but is no longer
+    current (a rollback to an earlier contract) makes that row
+    `:current` again and supersedes the one it replaces. The row keeps
+    its original version, manifest and signature.
 
-  The active `BundleRow` resource module is resolved through
-  `SootContracts.bundle_row/0` so consumer overrides registered via
-  `config :soot_contracts, bundle_row: MyApp.BundleRow` are honoured.
+  The bundle is checked with `SootContracts.Bundle.verify/2` first, so an
+  unsigned or inconsistent bundle is never stored or served.
+
+  The `BundleRow` resource module is resolved through
+  `SootContracts.bundle_row/0`, so a module registered with
+  `config :soot_contracts, bundle_row: MyApp.BundleRow` is used.
+
+  Publishing is not wrapped in a transaction: run it from one place (a
+  deploy step, `mix soot.contracts.build`), not concurrently.
   """
 
-  @doc "Persist a bundle. The CA is the signer; its id is stamped into `signed_by_ca_id`."
-  @spec publish!(map(), AshPki.CertificateAuthority.t()) :: struct()
-  def publish!(bundle, %AshPki.CertificateAuthority{} = ca) do
-    bundle_row = SootContracts.bundle_row()
-    fingerprint = bundle.manifest.fingerprint
+  alias SootContracts.{Actors, Bundle}
 
-    case bundle_row.get_by_fingerprint(fingerprint,
-           actor: SootContracts.Actors.system(:publisher)
-         ) do
-      {:ok, %_{} = existing} ->
-        existing
+  @doc """
+  Persist a signed bundle and make it current. `ca` is the signing
+  certificate authority; its id is stored in `signed_by_ca_id`.
 
-      {:error, _} ->
-        version = next_version()
-        supersede_previous_current()
+  Raises `ArgumentError` if the bundle does not verify against `ca`.
+  """
+  @spec publish!(map(), struct()) :: struct()
+  def publish!(%{manifest: %{fingerprint: fingerprint}} = bundle, %_{id: ca_id} = ca) do
+    case Bundle.verify(bundle, ca) do
+      {:ok, _} ->
+        :ok
 
-        {:ok, row} =
-          Ash.create(
-            bundle_row,
-            %{
-              fingerprint: fingerprint,
-              version: version,
-              manifest: bundle.manifest,
-              assets: bundle.assets,
-              signed_by_ca_id: ca.id
-            },
-            action: :create,
-            actor: SootContracts.Actors.system(:publisher)
-          )
+      {:error, reason} ->
+        raise ArgumentError,
+              "refusing to publish a contract bundle that does not verify: #{inspect(reason)}"
+    end
 
-        row
+    case lookup(fingerprint) do
+      %{status: :current} = existing -> existing
+      %_{} = existing -> reinstate!(existing)
+      nil -> create!(bundle, ca_id)
     end
   end
 
-  @doc "The current bundle row or nil."
+  @doc "The current bundle row, or `nil` when nothing has been published."
   @spec current() :: struct() | nil
   def current do
-    case SootContracts.bundle_row().current(actor: SootContracts.Actors.system(:publisher)) do
-      {:ok, %_{} = row} -> row
-      _ -> nil
+    case SootContracts.bundle_row().current(actor: actor(), not_found_error?: false) do
+      {:ok, row} -> row
+      {:error, error} -> raise Ash.Error.to_error_class(error)
     end
+  end
+
+  defp lookup(fingerprint) do
+    case SootContracts.bundle_row().get_by_fingerprint(fingerprint,
+           actor: actor(),
+           not_found_error?: false
+         ) do
+      {:ok, row} -> row
+      {:error, error} -> raise Ash.Error.to_error_class(error)
+    end
+  end
+
+  defp create!(bundle, ca_id) do
+    version = next_version()
+    supersede_current!()
+
+    Ash.create!(
+      SootContracts.bundle_row(),
+      %{
+        fingerprint: bundle.manifest.fingerprint,
+        version: version,
+        manifest: bundle.manifest,
+        assets: bundle.assets,
+        signed_by_ca_id: ca_id
+      },
+      action: :create,
+      actor: actor()
+    )
+  end
+
+  defp reinstate!(row) do
+    supersede_current!()
+    SootContracts.bundle_row().reinstate!(row, actor: actor())
   end
 
   defp next_version do
-    case Ash.read(SootContracts.bundle_row(), actor: SootContracts.Actors.system(:publisher)) do
-      {:ok, []} -> 1
-      {:ok, rows} -> (Enum.map(rows, & &1.version) |> Enum.max()) + 1
-      {:error, error} -> raise error
+    SootContracts.bundle_row()
+    |> Ash.Query.select([:version])
+    |> Ash.Query.sort(version: :desc)
+    |> Ash.Query.limit(1)
+    |> Ash.read!(actor: actor())
+    |> case do
+      [] -> 1
+      [%{version: version}] -> version + 1
     end
   end
 
-  defp supersede_previous_current do
-    bundle_row = SootContracts.bundle_row()
-
-    case bundle_row.current(actor: SootContracts.Actors.system(:publisher)) do
-      {:ok, %_{} = row} ->
-        bundle_row.supersede(row, actor: SootContracts.Actors.system(:publisher))
-
-      {:error, _} ->
-        :ok
+  defp supersede_current! do
+    case current() do
+      nil -> :ok
+      row -> SootContracts.bundle_row().supersede!(row, actor: actor())
     end
   end
+
+  defp actor, do: Actors.system(:publisher)
 end

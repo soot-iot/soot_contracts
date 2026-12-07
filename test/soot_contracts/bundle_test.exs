@@ -41,7 +41,15 @@ defmodule SootContracts.BundleTest do
           generated_at: ~U[2026-04-26 12:00:00Z]
         )
 
-      assert bundle.manifest.generated_at == ~U[2026-04-26 12:00:00Z]
+      assert bundle.manifest.generated_at == "2026-04-26T12:00:00Z"
+    end
+
+    test "defaults generated_at to now, to the second" do
+      bundle = Bundle.assemble()
+
+      assert {:ok, at, 0} = DateTime.from_iso8601(bundle.manifest.generated_at)
+      assert at.microsecond == {0, 0}
+      assert DateTime.diff(DateTime.utc_now(), at) in 0..5
     end
 
     test "is deterministic across runs (same inputs → same fingerprint)", %{ca: ca} do
@@ -202,7 +210,8 @@ defmodule SootContracts.BundleTest do
       assert {:error, :extraneous_asset} = Bundle.verify(tampered, ca)
     end
 
-    test "tampering the manifest body (e.g. fingerprint) fails verify by signature", %{ca: ca} do
+    test "a manifest fingerprint that is not the hash of its asset index fails verify",
+         %{ca: ca} do
       signed =
         Bundle.assemble(
           mqtt_resources: [Device],
@@ -212,7 +221,57 @@ defmodule SootContracts.BundleTest do
         |> Bundle.sign(ca)
 
       tampered = put_in(signed.manifest.fingerprint, String.duplicate("0", 64))
-      assert {:error, :invalid_signature} = Bundle.verify(tampered, ca)
+      assert {:error, :fingerprint_mismatch} = Bundle.verify(tampered, ca)
+    end
+
+    test "tampering a signed manifest field fails verify by signature", %{ca: ca} do
+      signed =
+        Bundle.assemble(
+          mqtt_resources: [Device],
+          trust_chain: [ca],
+          generated_at: ~U[2026-04-26 12:00:00Z]
+        )
+        |> Bundle.sign(ca)
+
+      for {key, value} <- [generated_at: "2030-01-01T00:00:00Z", version: 2] do
+        tampered = put_in(signed.manifest[key], value)
+        assert {:error, :invalid_signature} = Bundle.verify(tampered, ca)
+      end
+    end
+
+    test "signed_by is the CA's certificate fingerprint", %{ca: ca} do
+      signed = Bundle.assemble(trust_chain: [ca]) |> Bundle.sign(ca)
+      assert signed.manifest.signed_by == ca.fingerprint
+    end
+
+    test "a manifest that went through JSON (string keys) still verifies", %{ca: ca} do
+      signed =
+        Bundle.assemble(
+          mqtt_resources: [Device, DeviceShadow],
+          telemetry_streams: [Vibration],
+          trust_chain: [ca]
+        )
+        |> Bundle.sign(ca)
+
+      decoded = signed.manifest |> Bundle.manifest_json() |> Jason.decode!()
+
+      assert Bundle.signing_body(decoded) == Bundle.signing_body(signed.manifest)
+      assert {:ok, _} = Bundle.verify(%{manifest: decoded, assets: signed.assets}, ca)
+
+      tampered = Map.put(decoded, "generated_at", "2030-01-01T00:00:00Z")
+
+      assert {:error, :invalid_signature} =
+               Bundle.verify(%{manifest: tampered, assets: signed.assets}, ca)
+    end
+
+    test "a CA record without a usable certificate is an error, not a crash", %{ca: ca} do
+      signed = Bundle.assemble(trust_chain: [ca]) |> Bundle.sign(ca)
+
+      assert {:error, {:invalid_ca_certificate, _}} =
+               Bundle.verify(signed, %{ca | certificate_pem: "not a pem"})
+
+      assert {:error, {:invalid_ca_certificate, :missing}} =
+               Bundle.verify(signed, %{ca | certificate_pem: nil})
     end
 
     test "imported key strategy raises ArgumentError (no signing material)", %{ca: ca} do

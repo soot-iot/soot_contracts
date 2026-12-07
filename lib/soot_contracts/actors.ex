@@ -1,20 +1,16 @@
 defmodule SootContracts.Actors do
   @moduledoc """
-  Actor factory for `soot_contracts`.
+  Actors `soot_contracts` passes to Ash when it reads and writes
+  `BundleRow`. `SootContracts.DefaultPolicies.BundleRow` grants access by
+  the actor's `:part`:
 
-  System parts:
+    * `:publisher` — every action. Used by `SootContracts.Publisher`
+      (and through it `mix soot.contracts.build`).
 
-    * `:publisher` — internal bundle publishing flow
-      (`SootContracts.Publisher`): fingerprint lookup, version
-      computation, supersession, and the `BundleRow` create.
+    * `:public_reader` — read actions only. Used by
+      `SootContracts.Plug.WellKnown` and `mix soot.contracts.diff`.
 
-    * `:public_reader` — read-side path that backs the
-      `/.well-known/contracts/...` endpoint and the
-      `mix soot.contracts.diff` task. Public-facing reads of the
-      published bundle metadata; never modifies state.
-
-  See umbrella `soot/POLICY-SPEC.md` for the cross-library actor
-  contract.
+  An admin (`%{role: :admin}`) may do everything.
   """
 
   alias SootContracts.Actors.System
@@ -35,11 +31,9 @@ defmodule SootContracts.Actors do
     do: %System{part: part, tenant_id: Keyword.get(opts, :tenant_id)}
 
   @doc """
-  Build a stand-in admin actor for tests.
-
-  BundleRow has no `tenant_id` column in the library default, so the
-  admin policy uses `authorize_if always()` and `tenant_id` is
-  informational only.
+  An admin actor, as the default policies understand one: a map with
+  `role: :admin`. Bundle rows are not tenant-scoped, so `tenant_id` is
+  carried along but not checked.
   """
   @spec admin() :: %{role: :admin}
   def admin, do: %{role: :admin}

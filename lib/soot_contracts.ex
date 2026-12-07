@@ -3,28 +3,30 @@ defmodule SootContracts do
   Contract bundles: the device's read-only view of what the backend
   declares.
 
-  A bundle is a versioned, signed collection of JSON manifests + binary
-  assets. Devices fetch it over mTLS at `/.well-known/soot/contract` and
-  use it to configure their MQTT subscriptions, validate telemetry
-  schemas, and pin the CA chain.
+  A bundle is a signed manifest plus text assets: the MQTT topics,
+  commands and shadows declared with `ash_mqtt`, the telemetry stream
+  schemas declared with `soot_telemetry`, and the CA certificates a
+  device should trust. Devices fetch it over mTLS from
+  `/.well-known/soot/contract`.
 
-  See:
+    * `SootContracts.Bundle` — assemble, sign and verify a bundle.
+    * `SootContracts.Sources` — what goes into each asset.
+    * `SootContracts.Publisher` — store a signed bundle and make it
+      current.
+    * `SootContracts.Plug.WellKnown` — serve published bundles.
+    * `SootContracts.Diff` — compare two bundles.
+    * `mix soot.contracts.build`, `mix soot.contracts.diff`,
+      `mix soot_contracts.install`.
 
-    * `SootContracts.Bundle.assemble/1` — build a bundle from registered
-      ash_mqtt resources and soot_telemetry stream modules.
-    * `SootContracts.Bundle.sign/2` — sign the manifest using an
-      `AshPki.CertificateAuthority`.
-    * `SootContracts.Plug.WellKnown` — serve the current bundle.
-    * `SootContracts.Diff.between/2` — structured diff between two
-      bundles.
+  ## Configuration
 
-  ## Resource overrides
-
-  `BundleRow` ships as an `Ash.Resource` extension under
-  `SootContracts.Resource.BundleRow` plus a thin `Ash.DataLayer.Ets`
-  default at `SootContracts.BundleRow`. Production deployments override
-  with their own AshPostgres-backed module and register via
-  `config :soot_contracts, bundle_row: MyApp.BundleRow`.
+      config :soot_contracts,
+        # The BundleRow resource to store bundles in. Default:
+        # SootContracts.BundleRow (ETS). See SootContracts.Resource.BundleRow.
+        bundle_row: MyApp.BundleRow,
+        # `mix soot.contracts.build` writes the published bundle to
+        # <output_dir>/current. Default: unset, nothing is written.
+        output_dir: "priv/contracts"
   """
 
   @doc "Configured `BundleRow` resource module."

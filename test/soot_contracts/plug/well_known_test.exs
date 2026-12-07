@@ -137,6 +137,54 @@ defmodule SootContracts.Plug.WellKnownTest do
     end
   end
 
+  describe "behind a router forward" do
+    defmodule Router do
+      use Plug.Router
+
+      plug(:match)
+      plug(:dispatch)
+
+      forward("/.well-known/soot/contract", to: SootContracts.Plug.WellKnown)
+
+      match _ do
+        send_resp(conn, 418, "")
+      end
+    end
+
+    defmodule NestedRouter do
+      use Plug.Router
+
+      plug(:match)
+      plug(:dispatch)
+
+      forward("/api", to: SootContracts.Plug.WellKnownTest.Router)
+    end
+
+    defp routed_get(router \\ Router, path), do: router.call(conn(:get, path), router.init([]))
+
+    test "serves the current manifest, a manifest by fingerprint and a nested asset", ctx do
+      conn = routed_get("/.well-known/soot/contract")
+      assert conn.status == 200
+      assert Jason.decode!(conn.resp_body)["fingerprint"] == ctx.row.fingerprint
+
+      conn = routed_get("/.well-known/soot/contract/#{ctx.row.fingerprint}")
+      assert conn.status == 200
+
+      conn = routed_get("/.well-known/soot/contract/#{ctx.row.fingerprint}/pki/trust_chain.pem")
+      assert conn.status == 200
+      assert conn.resp_body == ctx.ca.certificate_pem
+    end
+
+    test "works when the router itself is mounted under a prefix", ctx do
+      conn = routed_get(NestedRouter, "/api/.well-known/soot/contract/#{ctx.row.fingerprint}")
+      assert conn.status == 200
+    end
+
+    test "unknown fingerprint is still a 404" do
+      assert routed_get("/.well-known/soot/contract/nope").status == 404
+    end
+  end
+
   describe "retired bundles" do
     test "manifest endpoint 404s on a retired fingerprint", ctx do
       {:ok, _retired} = BundleRow.retire(ctx.row, authorize?: false)

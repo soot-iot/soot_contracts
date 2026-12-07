@@ -69,8 +69,8 @@ defmodule Mix.Tasks.SootContracts.InstallTest do
     test "exposes the documented option schema" do
       info = Mix.Tasks.SootContracts.Install.info([], nil)
       assert info.group == :soot
-      assert info.schema == [example: :boolean, yes: :boolean]
-      assert info.aliases == [y: :yes, e: :example]
+      assert info.schema == [yes: :boolean]
+      assert info.aliases == [y: :yes]
     end
   end
 
@@ -104,6 +104,14 @@ defmodule Mix.Tasks.SootContracts.InstallTest do
   end
 
   describe "config wiring" do
+    test "sets config :ash, default_string_length_count: :codepoints" do
+      result =
+        project_with_router()
+        |> Igniter.compose_task("soot_contracts.install", [])
+
+      assert diff(result, only: "config/config.exs") =~ "default_string_length_count: :codepoints"
+    end
+
     test "sets :soot_contracts, :output_dir to priv/contracts" do
       result =
         project_with_router()
@@ -177,7 +185,7 @@ defmodule Mix.Tasks.SootContracts.InstallTest do
         project_with_router()
         |> Igniter.compose_task("soot_contracts.install", [])
 
-      assert Enum.any?(igniter.notices, &(&1 =~ "priv/contracts"))
+      assert Enum.any?(igniter.notices, &(&1 =~ "priv/contracts/current"))
     end
 
     test "notice mentions the generated AshPostgres-backed BundleRow" do
@@ -187,6 +195,14 @@ defmodule Mix.Tasks.SootContracts.InstallTest do
 
       assert Enum.any?(igniter.notices, &(&1 =~ "AshPostgres-backed"))
       assert Enum.any?(igniter.notices, &(&1 =~ "BundleRow"))
+    end
+
+    test "notice shows a build command with the required flag" do
+      igniter =
+        project_with_router()
+        |> Igniter.compose_task("soot_contracts.install", [])
+
+      assert Enum.any?(igniter.notices, &(&1 =~ "mix soot.contracts.build --signing-ca"))
     end
 
     test "notice mentions ash.codegen + ash.setup" do
@@ -235,7 +251,7 @@ defmodule Mix.Tasks.SootContracts.InstallTest do
       assert content =~ "repo(Test.Repo)"
     end
 
-    test "BundleRow module carries authorizer + admin bypass" do
+    test "BundleRow module takes its policies from the library's fragment" do
       result =
         project_with_router()
         |> Igniter.compose_task("soot_contracts.install", [])
@@ -243,19 +259,68 @@ defmodule Mix.Tasks.SootContracts.InstallTest do
       content = generated_source(result, @resource_path)
 
       assert content =~ "authorizers: [Ash.Policy.Authorizer]"
-      assert content =~ "policies do"
-      assert content =~ "bypass actor_attribute_equals(:role, :admin) do"
+      assert content =~ "fragments: [SootContracts.DefaultPolicies.BundleRow]"
+      refute content =~ "policies do"
     end
 
-    test "BundleRow module includes a soot_contracts block referencing Test.CertificateAuthority" do
+    test "points :signed_by_ca at the host's CertificateAuthority when there is one" do
       result =
-        project_with_router()
+        test_project(
+          files: %{
+            "lib/test/certificate_authority.ex" => """
+            defmodule Test.CertificateAuthority do
+            end
+            """
+          }
+        )
         |> Igniter.compose_task("soot_contracts.install", [])
 
       content = generated_source(result, @resource_path)
 
       assert content =~ "soot_contracts do"
       assert content =~ "certificate_authority(Test.CertificateAuthority)"
+    end
+
+    test "leaves :signed_by_ca on the library default without a host CertificateAuthority" do
+      result =
+        project_with_router()
+        |> Igniter.compose_task("soot_contracts.install", [])
+
+      content = generated_source(result, @resource_path)
+
+      refute content =~ "soot_contracts do"
+      refute content =~ "Test.CertificateAuthority"
+    end
+
+    test "the generated module compiles and behaves like the library default" do
+      result =
+        project_with_router()
+        |> Igniter.compose_task("soot_contracts.install", [])
+
+      # AshPostgres is not a dependency of this library; swap the data
+      # layer and keep everything else the installer wrote.
+      source =
+        result
+        |> generated_source(@resource_path)
+        |> String.replace("defmodule Test.BundleRow", "defmodule InstallTest.BundleRow")
+        |> String.replace("AshPostgres.DataLayer", "Ash.DataLayer.Ets")
+        |> String.replace(~r/postgres do.*?end\n/s, "")
+
+      modules = source |> Code.compile_string() |> Enum.map(&elem(&1, 0))
+      assert InstallTest.BundleRow in modules
+
+      actions = InstallTest.BundleRow |> Ash.Resource.Info.actions() |> Enum.map(& &1.name)
+      assert :reinstate in actions
+      assert :get_by_fingerprint in actions
+
+      assert Ash.Policy.Authorizer in Ash.Resource.Info.authorizers(InstallTest.BundleRow)
+
+      assert {:error, %Ash.Error.Forbidden{}} = Ash.read(InstallTest.BundleRow)
+
+      assert {:ok, []} =
+               Ash.read(InstallTest.BundleRow,
+                 actor: SootContracts.Actors.system(:public_reader)
+               )
     end
 
     test "registers Test.BundleRow in config/config.exs under :soot_contracts" do

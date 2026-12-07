@@ -29,7 +29,22 @@ defmodule SootContracts.Test.Fixtures.Device do
       direction: :outbound
     )
 
+    topic "tenants/:tenant_id/devices/:device_id/blob",
+      as: :blob_out,
+      direction: :outbound,
+      qos: 0,
+      retain: true,
+      payload_format: :opaque,
+      acl: :device_owned
+
     action :reboot, topic: "tenants/:tenant_id/devices/:device_id/cmd/reboot"
+
+    action :ping,
+      topic: "tenants/:tenant_id/devices/:device_id/cmd/ping",
+      reply: true,
+      timeout: 1_000,
+      qos: 0,
+      payload_format: :opaque
   end
 end
 
@@ -117,7 +132,10 @@ defmodule SootContracts.Test.Helpers do
           AshPki.CertificateAuthority,
           AshPki.RevocationList,
           AshPki.EnrollmentToken,
-          SootContracts.BundleRow
+          SootContracts.BundleRow,
+          SootTelemetry.Schema,
+          SootTelemetry.StreamRow,
+          SootTelemetry.IngestSession
         ] do
       try do
         :ets.delete_all_objects(resource)
@@ -125,5 +143,60 @@ defmodule SootContracts.Test.Helpers do
         _ -> :ok
       end
     end
+  end
+end
+
+defmodule SootContracts.Test.CapturingWriter do
+  @moduledoc """
+  `SootTelemetry.Writer` that hands each accepted batch to the process
+  registered in the application env, so a test can look at the body the
+  device sent.
+  """
+  @behaviour SootTelemetry.Writer
+
+  @impl true
+  def write(batch) do
+    case Application.get_env(:soot_contracts, :capturing_writer_pid) do
+      nil -> :ok
+      pid -> send(pid, {:ingested, batch})
+    end
+
+    :ok
+  end
+end
+
+defmodule SootContracts.Test.AssignActor do
+  @moduledoc """
+  Stands in for `AshPki.Plug.MTLS`: assigns the actor it would produce
+  after verifying a client certificate.
+  """
+  @behaviour Plug
+
+  @impl true
+  def init(opts), do: opts
+
+  @impl true
+  def call(conn, _opts) do
+    Plug.Conn.assign(conn, :ash_pki_actor, Application.fetch_env!(:soot_contracts, :test_actor))
+  end
+end
+
+defmodule SootContracts.Test.Backend do
+  @moduledoc """
+  The backend as a device sees it, minus TLS: a router that forwards to
+  the contract endpoint and the telemetry ingest endpoint the way the
+  installers mount them.
+  """
+  use Plug.Router
+
+  plug(SootContracts.Test.AssignActor)
+  plug(:match)
+  plug(:dispatch)
+
+  forward("/.well-known/soot/contract", to: SootContracts.Plug.WellKnown)
+  forward("/ingest", to: SootTelemetry.Plug.Ingest)
+
+  match _ do
+    send_resp(conn, 404, "")
   end
 end

@@ -11,7 +11,9 @@ defmodule SootContracts.Diff do
       }
 
   Both arguments may be either an in-memory bundle (`Bundle.assemble/1`
-  output) or a `BundleRow` record (or `nil` for "no previous").
+  output) or a `BundleRow` record (or `nil` for "no bundle"). Assets
+  are compared by path and bytes; `before`/`after` in a `changed` entry
+  are the asset bodies.
   """
 
   @doc "Compare two bundles. Argument order is `before, after`."

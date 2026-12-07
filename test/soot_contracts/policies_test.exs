@@ -48,6 +48,29 @@ defmodule SootContracts.PoliciesTest do
              Ash.get(BundleRow, row.id, actor: %SootContracts.Actors.System{part: :stranger})
   end
 
+  test ":public_reader cannot change or delete rows", %{row: row} do
+    reader = Actors.system(:public_reader)
+
+    assert {:error, %Ash.Error.Forbidden{}} = BundleRow.retire(row, actor: reader)
+    assert {:error, %Ash.Error.Forbidden{}} = BundleRow.supersede(row, actor: reader)
+    assert {:error, %Ash.Error.Forbidden{}} = BundleRow.reinstate(row, actor: reader)
+    assert {:error, %Ash.Error.Forbidden{}} = Ash.destroy(row, actor: reader)
+
+    assert {:error, %Ash.Error.Forbidden{}} =
+             BundleRow.create("fp-x", 9, %{}, %{}, row.signed_by_ca_id, actor: reader)
+  end
+
+  test ":publisher can change rows", %{row: row} do
+    publisher = Actors.system(:publisher)
+
+    assert {:ok, %{status: :retired} = retired} = BundleRow.retire(row, actor: publisher)
+    assert {:ok, %{status: :current}} = BundleRow.reinstate(retired, actor: publisher)
+  end
+
+  test "admin can change rows", %{row: row} do
+    assert {:ok, %{status: :retired}} = BundleRow.retire(row, actor: Actors.admin())
+  end
+
   test "admin can read", %{row: row} do
     assert {:ok, ^row} = Ash.get(BundleRow, row.id, actor: Actors.admin())
   end

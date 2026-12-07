@@ -43,6 +43,27 @@ defmodule SootContracts.BundleRowTest do
     assert retired_from_superseded.status == :retired
   end
 
+  test "reinstate transitions :superseded and :retired → :current", %{ca: ca} do
+    {:ok, row} =
+      BundleRow.create("fp-r", 1, manifest_for("fp-r"), %{}, ca.id, authorize?: false)
+
+    {:ok, superseded} = BundleRow.supersede(row, authorize?: false)
+
+    assert {:ok, %{status: :current} = current} =
+             BundleRow.reinstate(superseded, authorize?: false)
+
+    {:ok, retired} = BundleRow.retire(current, authorize?: false)
+    assert {:ok, %{status: :current}} = BundleRow.reinstate(retired, authorize?: false)
+  end
+
+  test "signed_by_ca loads the signing certificate authority", %{ca: ca} do
+    {:ok, row} =
+      BundleRow.create("fp-ca", 1, manifest_for("fp-ca"), %{}, ca.id, authorize?: false)
+
+    assert %{signed_by_ca: %{id: id}} = Ash.load!(row, :signed_by_ca, authorize?: false)
+    assert id == ca.id
+  end
+
   test "get_by_fingerprint returns the row regardless of status", %{ca: ca} do
     {:ok, row} =
       BundleRow.create("fp-5", 1, manifest_for("fp-5"), %{}, ca.id, authorize?: false)

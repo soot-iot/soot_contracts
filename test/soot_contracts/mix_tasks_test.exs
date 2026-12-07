@@ -39,7 +39,7 @@ defmodule SootContracts.MixTasksTest do
       assert File.exists?(Path.join(out, "pki/trust_chain.pem"))
     end
 
-    test "without --out, only persists in-DB", %{ca: ca} do
+    test "without --out or :output_dir, only persists in-DB", %{ca: ca} do
       Mix.Tasks.Soot.Contracts.Build.run([
         "--signing-ca",
         ca.name,
@@ -48,6 +48,54 @@ defmodule SootContracts.MixTasksTest do
       ])
 
       assert Publisher.current() != nil
+      assert File.ls!(@tmp) == []
+    end
+
+    test "without --out, writes to current/ under the configured :output_dir", %{ca: ca} do
+      Application.put_env(:soot_contracts, :output_dir, @tmp)
+      on_exit(fn -> Application.delete_env(:soot_contracts, :output_dir) end)
+
+      Mix.Tasks.Soot.Contracts.Build.run(["--signing-ca", ca.name, "--crl-url", "https://c/crl"])
+
+      row = Publisher.current()
+      out = Path.join(@tmp, "current")
+
+      assert File.read!(Path.join(out, "manifest.json")) == Bundle.manifest_json(row.manifest)
+      assert File.read!(Path.join(out, "pki/crl_url.txt")) == "https://c/crl\n"
+
+      for {path, body} <- row.assets do
+        assert File.read!(Path.join(out, path)) == body
+      end
+    end
+
+    test "the bundle it publishes verifies against the signing CA and trusts it", %{ca: ca} do
+      Mix.Tasks.Soot.Contracts.Build.run([
+        "--signing-ca",
+        ca.name,
+        "--stream",
+        "SootContracts.Test.Fixtures.Vibration"
+      ])
+
+      row = Publisher.current()
+      assert {:ok, _} = Bundle.verify(row, ca)
+      assert row.assets["pki/trust_chain.pem"] == ca.certificate_pem
+      assert row.signed_by_ca_id == ca.id
+    end
+
+    test "raises a usable error without --signing-ca" do
+      assert_raise Mix.Error, ~r/--signing-ca <name> is required/, fn ->
+        Mix.Tasks.Soot.Contracts.Build.run(["--mqtt", "SootContracts.Test.Fixtures.Device"])
+      end
+    end
+
+    test "raises a usable error for an unknown CA or module", %{ca: ca} do
+      assert_raise Mix.Error, ~r/no certificate authority named "nope"/, fn ->
+        Mix.Tasks.Soot.Contracts.Build.run(["--signing-ca", "nope"])
+      end
+
+      assert_raise Mix.Error, ~r/could not load No.Such.Module/, fn ->
+        Mix.Tasks.Soot.Contracts.Build.run(["--signing-ca", ca.name, "--mqtt", "No.Such.Module"])
+      end
     end
   end
 

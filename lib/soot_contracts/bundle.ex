@@ -7,7 +7,7 @@ defmodule SootContracts.Bundle do
       %{
         manifest: %{
           version: 1,
-          generated_at: iso8601,
+          generated_at: "<iso8601>",
           fingerprint: "<sha256-hex>",
           signed_by: nil | "<ca-fingerprint>",
           signature: nil | "<base64>",
@@ -17,13 +17,39 @@ defmodule SootContracts.Bundle do
       }
 
   `assemble/1` produces an unsigned bundle. `sign/2` adds the
-  `signed_by` + `signature` fields. `verify/2` checks the signature
-  against the same `AshPki.CertificateAuthority`'s public key.
+  `signed_by` + `signature` fields. `verify/2` checks the assets, the
+  fingerprint and the signature against a certificate authority's
+  public key.
 
   The fingerprint is the SHA-256 over the canonical JSON of the
   per-asset content hashes (so it changes iff *any* asset's bytes
   change). The signature is over the manifest body excluding the
-  `signature`/`signed_by` fields, again as canonical JSON.
+  `signature`/`signed_by` fields, again as canonical JSON
+  (`signing_body/1`).
+
+  ## The manifest is plain JSON data
+
+  Every value in the manifest is a string, an integer, `nil` or a map
+  of those, so the manifest survives a JSON round trip unchanged. That
+  is what makes the signature checkable on the far side: a device (and
+  `verify/2` on a row read back from a JSON column, which comes back
+  with string keys) rebuilds the exact signed bytes from the decoded
+  manifest. `sign/2`, `verify/2` and `signing_body/1` accept atom or
+  string keys.
+
+  ## Certificate authorities
+
+  `sign/2` and `verify/2` take a certificate authority record: the
+  library's `AshPki.CertificateAuthority` or the resource configured
+  under `config :ash_pki, certificate_authority:`. Signing needs its
+  `key_strategy`, `key_descriptor` and `fingerprint`; verifying needs
+  only `certificate_pem`.
+
+  The signature is ECDSA or RSA (whatever key the CA holds) over
+  SHA-256, DER-encoded as `:public_key.sign/3` produces it, then
+  Base64. Signing works with every `AshPki.KeyStrategy` that
+  implements `sign/3`; strategies that hold no signing material
+  (`:imported`) make `sign/2` raise.
   """
 
   alias SootContracts.CanonicalJSON
@@ -42,8 +68,9 @@ defmodule SootContracts.Bundle do
     * `:trust_chain` — list of `AshPki.CertificateAuthority` records
       to include in `pki/trust_chain.pem`. Default: `[]`.
     * `:crl_url` — distribution-point URL for the CRL. Default: `nil`.
-    * `:generated_at` — `DateTime` to stamp into the manifest. Default:
-      `DateTime.utc_now/0`. Override in tests for deterministic output.
+    * `:generated_at` — `DateTime` to stamp into the manifest (as an
+      ISO 8601 string). Default: `DateTime.utc_now/0`, truncated to the
+      second. Override in tests for deterministic output.
   """
   @spec assemble(keyword()) :: map()
   def assemble(opts \\ []) do
@@ -51,7 +78,7 @@ defmodule SootContracts.Bundle do
     streams = Keyword.get(opts, :telemetry_streams, [])
     trust = Keyword.get(opts, :trust_chain, [])
     crl_url = Keyword.get(opts, :crl_url)
-    now = Keyword.get(opts, :generated_at, DateTime.utc_now())
+    now = Keyword.get_lazy(opts, :generated_at, &now/0)
 
     asset_blobs = build_assets(mqtt, streams, trust, crl_url)
     asset_index = Map.new(asset_blobs, fn {path, body} -> {path, asset_meta(body)} end)
@@ -60,7 +87,7 @@ defmodule SootContracts.Bundle do
     %{
       manifest: %{
         version: @bundle_version,
-        generated_at: now,
+        generated_at: DateTime.to_iso8601(now),
         fingerprint: fingerprint,
         signed_by: nil,
         signature: nil,
@@ -71,35 +98,50 @@ defmodule SootContracts.Bundle do
   end
 
   @doc """
-  Sign the bundle's manifest using `ca`'s `KeyStrategy`. Returns the
-  bundle with `manifest.signed_by` and `manifest.signature` populated.
+  Sign the bundle's manifest with `ca`'s key, through its
+  `AshPki.KeyStrategy`. Returns the bundle with `manifest.signed_by`
+  (the CA's certificate fingerprint) and `manifest.signature`
+  populated.
+
+  Raises `ArgumentError` when the CA's key strategy cannot sign.
   """
-  @spec sign(map(), AshPki.CertificateAuthority.t()) :: map()
-  def sign(bundle, %AshPki.CertificateAuthority{} = ca) do
-    body = signing_body(bundle.manifest)
-    signature = sign_body(ca, body)
+  @spec sign(map(), map()) :: map()
+  def sign(%{manifest: manifest} = bundle, %{key_strategy: _, key_descriptor: _} = ca) do
+    signature = sign_body(ca, signing_body(manifest))
 
     manifest =
-      bundle.manifest
-      |> Map.put(:signed_by, ca.fingerprint)
-      |> Map.put(:signature, Base.encode64(signature))
+      manifest
+      |> put_field(:signed_by, ca.fingerprint)
+      |> put_field(:signature, Base.encode64(signature))
 
     %{bundle | manifest: manifest}
   end
 
   @doc """
-  Verify the bundle's signature against the same CA, and that every
-  asset's bytes match the SHA-256 declared in the manifest. Returns
-  `{:ok, bundle}` or `{:error, reason}`.
+  Check a bundle the way a device does:
+
+    1. every asset listed in the manifest is present and its bytes match
+       the declared SHA-256 and size, and no undeclared asset is attached;
+    2. the manifest's `fingerprint` is the SHA-256 of the canonical JSON
+       of its asset index;
+    3. the signature verifies against the public key in `ca`'s
+       certificate.
+
+  `bundle` is anything with `:manifest` and `:assets`: the output of
+  `assemble/1` + `sign/2`, or a `BundleRow` record.
+
+  Returns `{:ok, bundle}` or `{:error, reason}` where reason is
+  `{:asset_mismatch, path}`, `:extraneous_asset`,
+  `:fingerprint_mismatch`, `:unsigned_bundle`, `:invalid_signature`, or
+  the error from decoding the CA certificate.
   """
-  @spec verify(map(), AshPki.CertificateAuthority.t()) ::
-          {:ok, map()} | {:error, term()}
-  def verify(bundle, %AshPki.CertificateAuthority{} = ca) do
-    with {:ok, signature} <- decode_signature(bundle.manifest.signature),
-         :ok <- verify_assets(bundle),
-         body <- signing_body(bundle.manifest),
-         {:ok, public} <- public_key_for(ca),
-         true <- :public_key.verify(body, :sha256, signature, public) do
+  @spec verify(map(), map()) :: {:ok, map()} | {:error, term()}
+  def verify(%{manifest: manifest, assets: assets} = bundle, %{certificate_pem: pem}) do
+    with :ok <- verify_assets(field(manifest, :assets), assets),
+         :ok <- verify_fingerprint(manifest),
+         {:ok, signature} <- decode_signature(field(manifest, :signature)),
+         {:ok, public} <- public_key_for(pem),
+         true <- :public_key.verify(signing_body(manifest), :sha256, signature, public) do
       {:ok, bundle}
     else
       false -> {:error, :invalid_signature}
@@ -107,31 +149,38 @@ defmodule SootContracts.Bundle do
     end
   end
 
-  defp verify_assets(%{manifest: %{assets: index}, assets: blobs}) do
-    paths = Map.keys(index)
-
-    case Enum.find(paths, fn path ->
-           expected = index[path]
-           actual_bytes = Map.get(blobs, path)
-           is_nil(actual_bytes) or actual_meta(actual_bytes) != expected
-         end) do
-      nil ->
-        case Enum.any?(Map.keys(blobs), &(not Map.has_key?(index, &1))) do
-          true -> {:error, :extraneous_asset}
-          false -> :ok
+  defp verify_assets(index, blobs) do
+    mismatch =
+      Enum.find(Map.keys(index), fn path ->
+        case Map.fetch(blobs, path) do
+          {:ok, bytes} when is_binary(bytes) -> not same_meta?(index[path], asset_meta(bytes))
+          _ -> true
         end
+      end)
 
-      path ->
-        {:error, {:asset_mismatch, path}}
+    cond do
+      mismatch -> {:error, {:asset_mismatch, mismatch}}
+      Enum.any?(Map.keys(blobs), &(not Map.has_key?(index, &1))) -> {:error, :extraneous_asset}
+      true -> :ok
     end
   end
 
-  defp actual_meta(body) when is_binary(body), do: asset_meta(body)
+  defp same_meta?(declared, actual) do
+    field(declared, :sha256) == actual.sha256 and field(declared, :size) == actual.size
+  end
+
+  defp verify_fingerprint(manifest) do
+    if compute_fingerprint(field(manifest, :assets)) == field(manifest, :fingerprint) do
+      :ok
+    else
+      {:error, :fingerprint_mismatch}
+    end
+  end
 
   @doc """
-  SHA-256 over the canonical JSON of the per-asset content hashes.
-  Pulled into a public function so callers (and tests) can re-derive
-  the fingerprint from a manifest's `:assets` index.
+  SHA-256 (lowercase hex) over the canonical JSON of a manifest's
+  asset index. This is the bundle fingerprint; devices recompute it
+  the same way before they trust a manifest.
   """
   @spec compute_fingerprint(%{required(String.t()) => map()}) :: String.t()
   def compute_fingerprint(asset_index) do
@@ -141,13 +190,43 @@ defmodule SootContracts.Bundle do
     |> Base.encode16(case: :lower)
   end
 
-  @doc "The body signed by `sign/2` (manifest minus the signature fields)."
+  @doc """
+  The bytes `sign/2` signs: the canonical JSON of the manifest without
+  its `signature` and `signed_by` fields.
+  """
   @spec signing_body(map()) :: binary()
   def signing_body(manifest) do
     manifest
-    |> Map.drop([:signature, :signed_by])
+    |> Map.drop([:signature, :signed_by, "signature", "signed_by"])
     |> CanonicalJSON.encode!()
   end
+
+  @doc """
+  The manifest as the JSON document served at
+  `/.well-known/soot/contract` and written to `manifest.json` by
+  `mix soot.contracts.build`.
+  """
+  @spec manifest_json(map()) :: binary()
+  def manifest_json(manifest), do: CanonicalJSON.encode_pretty!(manifest) <> "\n"
+
+  # Manifests built here have atom keys; one read back from a JSON
+  # column, or decoded from the served document, has string keys.
+  defp field(map, key) when is_atom(key) do
+    case map do
+      %{^key => value} -> value
+      _ -> Map.get(map, Atom.to_string(key))
+    end
+  end
+
+  defp put_field(map, key, value) when is_atom(key) do
+    string_key = Atom.to_string(key)
+
+    if is_map_key(map, string_key),
+      do: Map.put(map, string_key, value),
+      else: Map.put(map, key, value)
+  end
+
+  defp now, do: DateTime.truncate(DateTime.utc_now(), :second)
 
   # ─── assembly helpers ──────────────────────────────────────────────────
 
@@ -197,7 +276,7 @@ defmodule SootContracts.Bundle do
 
   # ─── signing ──────────────────────────────────────────────────────────
 
-  defp sign_body(%AshPki.CertificateAuthority{} = ca, body) do
+  defp sign_body(ca, body) do
     strategy = AshPki.key_strategy(ca.key_strategy)
 
     case strategy.sign(ca.key_descriptor, body, digest_alg: :sha256) do
@@ -219,10 +298,12 @@ defmodule SootContracts.Bundle do
     end
   end
 
-  defp public_key_for(%AshPki.CertificateAuthority{certificate_pem: pem}) do
+  defp public_key_for(pem) when is_binary(pem) do
     case X509.Certificate.from_pem(pem) do
       {:ok, cert} -> {:ok, X509.Certificate.public_key(cert)}
-      err -> err
+      {:error, reason} -> {:error, {:invalid_ca_certificate, reason}}
     end
   end
+
+  defp public_key_for(_), do: {:error, {:invalid_ca_certificate, :missing}}
 end

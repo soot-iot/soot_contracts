@@ -2,20 +2,36 @@ defmodule Mix.Tasks.Soot.Contracts.Build do
   @shortdoc "Assemble + sign + publish a contract bundle"
 
   @moduledoc """
-  Build a signed bundle from named modules and persist it as the
-  current `SootContracts.BundleRow`. Optionally writes every asset
-  (and the manifest) to a directory for inspection.
+  Assemble a bundle from the named modules, sign it, and publish it as
+  the current `BundleRow`.
 
       mix soot.contracts.build \\
             --signing-ca <CA-name> \\
             --mqtt MyApp.Device --mqtt MyApp.Device.Shadow \\
             --stream MyApp.Telemetry.Vibration --stream MyApp.Telemetry.Power \\
-            [--out priv/contracts/current] \\
-            [--crl-url https://crl.example.com/root.crl]
+            [--crl-url https://crl.example.com/root.crl] \\
+            [--out priv/contracts/current]
 
-  The signing CA must be a `SoftwareKeyStrategy` CA known to
-  `AshPki.CertificateAuthority` by `name`. Other strategies sign
-  contracts in a follow-up.
+  ## Options
+
+    * `--signing-ca` (required) — `name` of the certificate authority
+      that signs the bundle. It is looked up in the resource returned by
+      `AshPki.certificate_authority/0`, must hold a key that can sign
+      (see `SootContracts.Bundle`), and is also the one certificate
+      placed in the bundle's `pki/trust_chain.pem`.
+    * `--mqtt` (repeatable) — a module using `AshMqtt.Resource` or
+      `AshMqtt.Shadow`.
+    * `--stream` (repeatable) — a module using
+      `SootTelemetry.Stream.Definition`.
+    * `--crl-url` — written to `pki/crl_url.txt`.
+    * `--out` — directory to write `manifest.json` and every asset to.
+      The directory is replaced. Defaults to `current` under
+      `config :soot_contracts, :output_dir` when that is set (the
+      installer sets it to `priv/contracts`); without either, nothing is
+      written to disk.
+
+  For a trust chain of more than one certificate, call
+  `SootContracts.Bundle.assemble/1` from your own code.
   """
 
   use Mix.Task
@@ -33,7 +49,12 @@ defmodule Mix.Tasks.Soot.Contracts.Build do
     Mix.Task.run("app.start")
     {opts, _} = OptionParser.parse!(args, strict: @switches)
 
-    ca_name = Keyword.fetch!(opts, :signing_ca)
+    ca_name =
+      Keyword.get(opts, :signing_ca) ||
+        Mix.raise(
+          "--signing-ca <name> is required: the certificate authority that signs the bundle"
+        )
+
     ca = fetch_ca!(ca_name)
 
     mqtt = opts |> Keyword.get_values(:mqtt) |> Enum.map(&load_module/1)
@@ -52,13 +73,20 @@ defmodule Mix.Tasks.Soot.Contracts.Build do
 
     Mix.shell().info("==> published bundle #{row.fingerprint} (v#{row.version})")
 
-    case Keyword.get(opts, :out) do
+    case Keyword.get(opts, :out) || default_out() do
       nil ->
         :ok
 
       dir ->
         write_to_disk(signed, dir)
         Mix.shell().info("    assets written to #{dir}")
+    end
+  end
+
+  defp default_out do
+    case Application.get_env(:soot_contracts, :output_dir) do
+      nil -> nil
+      dir -> Path.join(dir, "current")
     end
   end
 
@@ -76,7 +104,7 @@ defmodule Mix.Tasks.Soot.Contracts.Build do
 
     case Code.ensure_loaded(mod) do
       {:module, ^mod} -> mod
-      {:error, _} -> Mix.raise("could not load #{name} — make sure it's compiled")
+      {:error, _} -> Mix.raise("could not load #{name}: is it compiled and spelled in full?")
     end
   end
 
@@ -86,7 +114,7 @@ defmodule Mix.Tasks.Soot.Contracts.Build do
 
     File.write!(
       Path.join(dir, "manifest.json"),
-      SootContracts.CanonicalJSON.encode_pretty!(bundle.manifest) <> "\n"
+      SootContracts.Bundle.manifest_json(bundle.manifest)
     )
 
     Enum.each(bundle.assets, fn {path, body} ->

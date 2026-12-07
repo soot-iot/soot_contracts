@@ -17,13 +17,45 @@ defmodule SootContracts.SourcesTest do
       assert Map.keys(topics) == [inspect(Device)]
     end
 
-    test "renders each topic descriptor with the public fields" do
-      [topic | _] = Sources.topics([Device])[inspect(Device)]
+    test "a topic without its own settings carries the section's values" do
+      [cmd_in, events_out, _blob] = Sources.topics([Device])[inspect(Device)]
 
-      assert is_binary(topic.pattern)
-      assert topic.direction in [:inbound, :outbound]
-      assert Map.has_key?(topic, :qos)
-      assert Map.has_key?(topic, :payload_format)
+      assert cmd_in == %{
+               pattern: "tenants/:tenant_id/devices/:device_id/cmd",
+               as: :cmd_in,
+               direction: :inbound,
+               qos: 1,
+               retain: false,
+               payload_format: :json,
+               acl: :tenant_isolated
+             }
+
+      assert %{as: :events_out, direction: :outbound, qos: 1, retain: false} = events_out
+    end
+
+    test "a topic's own settings win over the section's" do
+      blob = Enum.find(Sources.topics([Device])[inspect(Device)], &(&1.as == :blob_out))
+
+      assert %{qos: 0, retain: true, payload_format: :opaque, acl: :device_owned} = blob
+    end
+
+    test "shadow topics are listed with resolved settings" do
+      topics = Sources.topics([DeviceShadow])[inspect(DeviceShadow)]
+
+      assert Enum.map(topics, & &1.as) |> Enum.sort() ==
+               ~w(device_shadow_delta device_shadow_desired device_shadow_get device_shadow_reported)a
+
+      for topic <- topics do
+        assert topic.qos == 1
+        assert topic.retain == true
+        assert topic.payload_format == :json
+        refute is_nil(topic.acl)
+      end
+    end
+
+    test "no value in the rendered JSON is null" do
+      json = SootContracts.CanonicalJSON.encode!(Sources.topics([Device, DeviceShadow]))
+      refute json =~ "null"
     end
 
     test "empty input returns empty map" do
@@ -39,11 +71,34 @@ defmodule SootContracts.SourcesTest do
       refute Map.has_key?(commands, inspect(DeviceShadow))
     end
 
-    test "renders each action descriptor with the public fields" do
-      [action | _] = Sources.commands([Device])[inspect(Device)]
+    test "an action without its own settings carries the section's values" do
+      [reboot, _ping] = Sources.commands([Device])[inspect(Device)]
 
-      assert action.name == :reboot
-      assert is_binary(action.topic)
+      assert reboot == %{
+               name: :reboot,
+               topic: "tenants/:tenant_id/devices/:device_id/cmd/reboot",
+               reply: false,
+               timeout: 5_000,
+               payload_format: :json,
+               qos: 1
+             }
+    end
+
+    test "an action's own settings win over the section's" do
+      [_reboot, ping] = Sources.commands([Device])[inspect(Device)]
+
+      assert ping == %{
+               name: :ping,
+               topic: "tenants/:tenant_id/devices/:device_id/cmd/ping",
+               reply: true,
+               timeout: 1_000,
+               payload_format: :opaque,
+               qos: 0
+             }
+    end
+
+    test "empty input returns empty map" do
+      assert Sources.commands([]) == %{}
     end
   end
 

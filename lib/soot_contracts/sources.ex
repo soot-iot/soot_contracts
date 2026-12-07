@@ -1,42 +1,50 @@
 defmodule SootContracts.Sources do
   @moduledoc """
-  Walks the resources / modules registered with the rest of the Soot
-  framework and turns them into the raw inputs for a contract bundle.
+  Turns the modules and records named for a bundle into the data of its
+  assets. `SootContracts.Bundle.assemble/1` encodes what these functions
+  return as JSON.
 
-  Inputs:
-    * `:mqtt_resources` — modules using `AshMqtt.Resource` and/or
-      `AshMqtt.Shadow` (devices' topic & action and shadow contracts).
-    * `:telemetry_streams` — modules using `SootTelemetry.Stream`
-      (devices' upload schemas + per-stream sequence/endpoint hints).
-    * `:trust_chain` — list of `AshPki.CertificateAuthority` records
-      whose `certificate_pem` should be pinned by devices.
+    * `topics/1`, `commands/1`, `shadows/1` take modules using
+      `AshMqtt.Resource` and/or `AshMqtt.Shadow`.
+    * `streams/1` takes modules using `SootTelemetry.Stream.Definition`.
+    * `trust_chain/2` takes certificate authority records.
 
-  This module is intentionally pure: it inspects the modules / records
-  passed in but does no DB reads on its own. The bundle assembler is
-  the orchestrator.
+  Nothing here reads from a data layer: everything comes from the
+  compiled DSL of the modules and from the records passed in.
   """
 
   alias AshMqtt.BrokerConfig
   alias AshMqtt.Resource.{Action, Topic}
+  alias AshMqtt.Resource.Info, as: ResourceInfo
   alias SootTelemetry.Schema.Fingerprint, as: SchemaFingerprint
   alias SootTelemetry.Stream.Info, as: StreamInfo
 
-  @doc "Topics map keyed by `<resource_module>` → list of public topic descriptors."
+  @doc """
+  Map of inspected resource module name to its topics (those of the
+  `mqtt` section and the ones `mqtt_shadow` derives), each with
+  `pattern`, `as`, `direction`, `qos`, `retain`, `payload_format`, `acl`.
+  Section defaults are resolved into every topic.
+  """
   @spec topics([module()]) :: %{required(String.t()) => [map()]}
   def topics(resources) when is_list(resources) do
     for resource <- resources, into: %{} do
-      {inspect(resource), Enum.map(BrokerConfig.topics(resource), &topic_descriptor/1)}
+      {inspect(resource),
+       Enum.map(BrokerConfig.topics(resource), &topic_descriptor(resource, &1))}
     end
   end
 
-  @doc "Action map (only resources that declare actions appear)."
+  @doc """
+  Map of inspected resource module name to its `mqtt` actions, each with
+  `name`, `topic`, `reply`, `timeout`, `payload_format`, `qos`. Only
+  resources that declare actions appear.
+  """
   @spec commands([module()]) :: %{required(String.t()) => [map()]}
   def commands(resources) when is_list(resources) do
     resources
     |> Enum.flat_map(fn resource ->
       case BrokerConfig.actions(resource) do
         [] -> []
-        actions -> [{inspect(resource), Enum.map(actions, &action_descriptor/1)}]
+        actions -> [{inspect(resource), Enum.map(actions, &action_descriptor(resource, &1))}]
       end
     end)
     |> Map.new()
@@ -54,7 +62,19 @@ defmodule SootContracts.Sources do
     |> Map.new()
   end
 
-  @doc "Per-stream descriptor map keyed by stream name."
+  @doc """
+  Per-stream map keyed by stream name. Each value has:
+
+    * `:name`, `:tenant_scope`, `:retention` — from the stream DSL;
+    * `:ingest_endpoint` — `"/ingest/<name>"`, where
+      `mix soot_telemetry.install` mounts `SootTelemetry.Plug.Ingest`;
+    * `:sequence_field` — name of the `monotonic` field, or `nil`;
+    * `:schema` — `SootTelemetry.Schema.Fingerprint.descriptor/1`: the
+      fields in declaration order with `name`, `type`, `required`,
+      `dictionary`, `server_set`, `monotonic`;
+    * `:schema_fingerprint` — `SootTelemetry.Schema.Fingerprint.compute/1`,
+      the value the ingest endpoint expects in `x-schema-fingerprint`.
+  """
   @spec streams([module()]) :: %{required(String.t()) => map()}
   def streams(stream_modules) when is_list(stream_modules) do
     for module <- stream_modules, into: %{} do
@@ -75,9 +95,9 @@ defmodule SootContracts.Sources do
   end
 
   @doc """
-  Trust-chain assets: PEM-encoded CA certs in chain order
-  (intermediate(s) → root). The CRL distribution URL is included if
-  present in `opts[:crl_url]`.
+  Trust-chain data: the `certificate_pem` of each record concatenated in
+  the order given, and their fingerprints. `opts[:crl_url]`, when set, is
+  passed through.
   """
   @spec trust_chain([map()], keyword()) :: %{
           required(:trust_chain_pem) => String.t(),
@@ -103,27 +123,50 @@ defmodule SootContracts.Sources do
 
   # ─── descriptors ──────────────────────────────────────────────────────
 
-  defp topic_descriptor(%Topic{} = t) do
+  # A topic or action that does not set qos / retain / payload_format /
+  # acl itself takes the `mqtt do ... end` section's value. The bundle
+  # carries the resolved values: a device cannot see the section.
+  defp topic_descriptor(resource, %Topic{} = t) do
     %{
       pattern: t.pattern,
       as: t.as,
       direction: t.direction,
-      qos: t.qos,
-      retain: t.retain,
-      payload_format: t.payload_format,
-      acl: t.acl
+      qos: effective(resource, t, :qos),
+      retain: effective(resource, t, :retain),
+      payload_format: effective(resource, t, :payload_format),
+      acl: effective(resource, t, :acl)
     }
   end
 
-  defp action_descriptor(%Action{} = a) do
+  defp action_descriptor(resource, %Action{} = a) do
     %{
       name: a.name,
       topic: a.topic,
       reply: a.reply,
       timeout: a.timeout,
-      payload_format: a.payload_format,
-      qos: a.qos
+      payload_format: effective(resource, a, :payload_format),
+      qos: effective(resource, a, :qos)
     }
+  end
+
+  defp effective(resource, entity, key) do
+    case Map.fetch!(entity, key) do
+      nil -> section_default(resource, key)
+      value -> value
+    end
+  end
+
+  # Shadow topics always arrive fully resolved, so only the `mqtt`
+  # section is consulted.
+  defp section_default(resource, key) do
+    if BrokerConfig.uses_resource_extension?(resource) do
+      case key do
+        :qos -> ResourceInfo.mqtt_qos!(resource)
+        :retain -> ResourceInfo.mqtt_retain!(resource)
+        :payload_format -> ResourceInfo.mqtt_payload_format!(resource)
+        :acl -> ResourceInfo.mqtt_acl!(resource)
+      end
+    end
   end
 
   defp shadow_descriptor(resource) do

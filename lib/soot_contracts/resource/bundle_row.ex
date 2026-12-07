@@ -1,17 +1,44 @@
 defmodule SootContracts.Resource.BundleRow do
   @moduledoc """
-  `Ash.Resource` extension that injects the `SootContracts` bundle-row
-  schema into a consumer-owned resource module.
+  `Ash.Resource` extension that injects the bundle-row schema into a
+  resource module:
 
-  Usage and override semantics mirror `SootCore.Resource.Tenant`. The
-  `:signed_by_ca` relationship points at the configured `CertificateAuthority`
-  resource module — override via the `soot_contracts` DSL section:
+    * attributes `id`, `fingerprint`, `version`, `manifest`, `assets`,
+      `status` (`:current | :superseded | :retired`), timestamps;
+    * identity `unique_fingerprint`;
+    * `belongs_to :signed_by_ca`;
+    * actions `create`, `read`, `destroy`, `supersede`, `retire`,
+      `reinstate`, `get_by_fingerprint`, `current`, each with a code
+      interface function of the same name.
 
-      soot_contracts do
-        certificate_authority MyApp.CertificateAuthority
+  Anything the resource already declares under the same name is left
+  alone, so a host can replace a single attribute or action.
+
+  The `:signed_by_ca` relationship points at
+  `AshPki.CertificateAuthority` unless the resource says otherwise:
+
+      defmodule MyApp.BundleRow do
+        use Ash.Resource,
+          otp_app: :my_app,
+          domain: SootContracts.Domain,
+          data_layer: AshPostgres.DataLayer,
+          authorizers: [Ash.Policy.Authorizer],
+          extensions: [SootContracts.Resource.BundleRow],
+          fragments: [SootContracts.DefaultPolicies.BundleRow]
+
+        postgres do
+          table "bundle_rows"
+          repo MyApp.Repo
+        end
+
+        soot_contracts do
+          certificate_authority MyApp.CertificateAuthority
+        end
       end
 
-  Then register via `config :soot_contracts, bundle_row: MyApp.BundleRow`.
+  Register the module with
+  `config :soot_contracts, bundle_row: MyApp.BundleRow`;
+  `mix soot_contracts.install` does both steps.
   """
 
   @soot_contracts %Spark.Dsl.Section{

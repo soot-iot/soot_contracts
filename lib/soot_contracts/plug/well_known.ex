@@ -1,31 +1,41 @@
 defmodule SootContracts.Plug.WellKnown do
   @moduledoc """
-  Serves the contract bundle at:
+  Serves published contract bundles:
 
       GET /.well-known/soot/contract
         → 200 application/json — the manifest of the current bundle.
 
       GET /.well-known/soot/contract/:fingerprint
-        → 200 application/json — the manifest of that specific bundle.
+        → 200 application/json — the manifest of that bundle.
 
       GET /.well-known/soot/contract/:fingerprint/<asset-path>
-        → 200 with the asset bytes; content-type per filename.
+        → 200 with the asset bytes; content type by file extension
+          (`.json` and `.arrow_schema` are `application/json`).
 
-  In production mount this **behind** `AshPki.Plug.MTLS` so only
-  authenticated devices can fetch contracts. The plug itself doesn't
-  enforce authentication; the mTLS layer does.
+  Call it with the full request path, or `forward` to it from a router:
 
-  ETag is the manifest fingerprint; matching `If-None-Match` returns
-  `304`. Unknown fingerprints yield `404`. Unknown asset paths yield
-  `404`.
+      forward "/.well-known/soot/contract", SootContracts.Plug.WellKnown
+
+  The plug does not authenticate anybody. Put `AshPki.Plug.MTLS` in
+  front of it (`mix soot_contracts.install` mounts it in the
+  `:device_mtls` scope) so only devices holding a certificate from your
+  PKI can read contracts. Rows are read as
+  `SootContracts.Actors.system(:public_reader)`.
+
+  The manifest's `ETag` is the bundle fingerprint, an asset's is
+  `<fingerprint>:<asset-path>`; a matching `If-None-Match` gets `304`.
+  Superseded bundles are still served by fingerprint. `404` (with a
+  JSON `error` code) for an unknown or retired fingerprint, an unknown
+  asset, no current bundle, or a path outside the prefix; `405` for
+  anything but `GET`.
   """
 
   @behaviour Plug
   import Plug.Conn
 
-  alias SootContracts.{CanonicalJSON, Publisher}
+  alias SootContracts.Bundle
 
-  @manifest_prefix "/.well-known/soot/contract"
+  @prefix [".well-known", "soot", "contract"]
 
   @impl true
   def init(opts), do: opts
@@ -44,35 +54,33 @@ defmodule SootContracts.Plug.WellKnown do
 
   # ─── routing ──────────────────────────────────────────────────────────
 
-  defp route(conn) do
-    path = "/" <> Enum.join(conn.path_info, "/")
-    do_route(path)
-  end
+  # The plug is either called with the whole request path, or behind a
+  # `forward "/.well-known/soot/contract"`, which moves the prefix from
+  # `path_info` to `script_name`.
+  defp route(%Plug.Conn{path_info: path_info, script_name: script_name}) do
+    cond do
+      List.starts_with?(path_info, @prefix) ->
+        route_relative(Enum.drop(path_info, length(@prefix)))
 
-  defp do_route(@manifest_prefix), do: :current_manifest
-  defp do_route(@manifest_prefix <> "/"), do: :current_manifest
+      Enum.take(script_name, -length(@prefix)) == @prefix ->
+        route_relative(path_info)
 
-  defp do_route(@manifest_prefix <> "/" <> rest) do
-    case String.split(rest, "/", parts: 2) do
-      [fp] when fp != "" ->
-        {:manifest, fp}
-
-      [fp, path] when fp != "" and path != "" ->
-        {:asset, fp, path}
-
-      _ ->
+      true ->
         :not_matched
     end
   end
 
-  defp do_route(_), do: :not_matched
+  defp route_relative([]), do: :current_manifest
+  defp route_relative([fingerprint]), do: {:manifest, fingerprint}
+  defp route_relative([fingerprint | asset]), do: {:asset, fingerprint, Enum.join(asset, "/")}
 
   # ─── handlers ─────────────────────────────────────────────────────────
 
   defp serve_current(conn) do
-    case Publisher.current() do
-      nil -> not_found(conn, "no_current_bundle")
-      row -> serve_manifest_row(conn, row)
+    case SootContracts.bundle_row().current(actor: reader(), not_found_error?: false) do
+      {:ok, %_{} = row} -> serve_manifest_row(conn, row)
+      {:ok, nil} -> not_found(conn, "no_current_bundle")
+      {:error, error} -> raise Ash.Error.to_error_class(error)
     end
   end
 
@@ -98,13 +106,17 @@ defmodule SootContracts.Plug.WellKnown do
 
   defp fetch_servable(fingerprint) do
     case SootContracts.bundle_row().get_by_fingerprint(fingerprint,
-           actor: SootContracts.Actors.system(:public_reader)
+           actor: reader(),
+           not_found_error?: false
          ) do
+      {:ok, nil} -> :error
       {:ok, %{status: :retired}} -> :error
       {:ok, %_{} = row} -> {:ok, row}
-      {:error, _} -> :error
+      {:error, error} -> raise Ash.Error.to_error_class(error)
     end
   end
+
+  defp reader, do: SootContracts.Actors.system(:public_reader)
 
   defp serve_manifest_row(conn, %{manifest: manifest, fingerprint: fp}) do
     if etag_matches?(conn, fp) do
@@ -114,7 +126,7 @@ defmodule SootContracts.Plug.WellKnown do
       |> put_resp_content_type("application/json")
       |> put_resp_header("etag", quote_etag(fp))
       |> put_resp_header("cache-control", "no-cache")
-      |> send_resp(200, CanonicalJSON.encode_pretty!(manifest))
+      |> send_resp(200, Bundle.manifest_json(manifest))
       |> halt()
     end
   end

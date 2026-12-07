@@ -134,6 +134,17 @@ defmodule SootContracts.Resource.BundleRow.Transformers.Inject do
              ]
            ),
          {:ok, dsl_state} <-
+           Builder.add_new_action(dsl_state, :update, :reinstate,
+             accept: [],
+             # require_atomic?: false: see :supersede above.
+             require_atomic?: false,
+             changes: [
+               Builder.build_action_change(
+                 {Ash.Resource.Change.SetAttribute, attribute: :status, value: :current}
+               )
+             ]
+           ),
+         {:ok, dsl_state} <-
            Builder.add_new_action(dsl_state, :read, :get_by_fingerprint,
              arguments: [
                Builder.build_action_argument(:fingerprint, :string, allow_nil?: false)
@@ -155,6 +166,7 @@ defmodule SootContracts.Resource.BundleRow.Transformers.Inject do
            ),
          {:ok, dsl_state} <- Builder.add_new_interface(dsl_state, :supersede),
          {:ok, dsl_state} <- Builder.add_new_interface(dsl_state, :retire),
+         {:ok, dsl_state} <- Builder.add_new_interface(dsl_state, :reinstate),
          {:ok, dsl_state} <-
            Builder.add_new_interface(dsl_state, :get_by_fingerprint, args: [:fingerprint]) do
       Builder.add_new_interface(dsl_state, :current)
