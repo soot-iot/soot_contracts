@@ -6,35 +6,67 @@ and the project adheres to semantic versioning.
 
 ## [Unreleased]
 
-### Added
-- `mix soot_contracts.install` now generates an AshPostgres-backed
-  consumer `BundleRow` resource module under `lib/<app>/bundle_row.ex`
-  and registers it in `config/config.exs` under
-  `:soot_contracts, bundle_row:`. The installer composes
-  `ash_postgres.install` to wire the consumer's Repo and the
-  `:ash_postgres` dep. The library's own concrete default stays on
-  `Ash.DataLayer.Ets` for the soot_contracts test suite; consumer
-  projects always boot against AshPostgres, which is mandatory in the
-  soot stack.
-- `BundleRow` belongs_to `signed_by_ca` relationship (was a bare uuid).
-- Direct resource tests for `BundleRow` covering create, supersede,
-  retire, lookups, and the unique-fingerprint identity.
-- Direct tests for `SootContracts.Sources` (topics, commands, shadows,
-  streams, trust_chain).
-- `Bundle.verify` coverage for `:invalid_signature` (garbage base64),
-  `:extraneous_asset`, manifest-body tampering, and the non-Software
-  key-strategy raise.
-- `Diff.between/2` coverage for `BundleRow` arguments.
-- `Plug.WellKnown` 404s retired bundles.
+### Fixed
+- `Plug.WellKnown` answered `404 no_route` for every request when mounted
+  with `forward "/.well-known/soot/contract", ...`, which is how the
+  installer mounts it: it matched on `path_info` only, and `forward`
+  moves the prefix to `script_name`. It now works forwarded (also from a
+  nested router) and called with the full path.
+- `topics.json` and `commands.json` published `null` for `qos`, `retain`,
+  `payload_format` and `acl` wherever a topic or action relied on its
+  `mqtt` section's value. The resolved values are published.
+- `Publisher.publish!/2` with a fingerprint published earlier but no
+  longer current (a rollback) returned the old row and left the newer
+  bundle current. It now makes that row current again (new `reinstate`
+  action on the `BundleRow` extension).
+- `mix soot.contracts.build` looked the signing CA up without an actor
+  (forbidden by `ash_pki`'s policies) and in `AshPki.CertificateAuthority`
+  only. It uses `AshPki.certificate_authority/0` with a system actor.
+- `Bundle.sign/2` and `Bundle.verify/2` only accepted
+  `%AshPki.CertificateAuthority{}`; a host's own CA resource works now.
+- `config :soot_contracts, :output_dir` was written by the installer and
+  read by nothing. `mix soot.contracts.build` now writes the published
+  bundle to `<output_dir>/current` unless `--out` says otherwise.
+- The installer generated a `BundleRow` pointing at
+  `<App>.CertificateAuthority` even when the project has no such module.
 
 ### Changed
-- `Bundle.verify` returns `{:error, :invalid_signature}` on a non-base64
-  `signature` field instead of raising `WithClauseError`.
-- `Publisher.next_version/0` raises on read errors instead of silently
-  returning `1` (which would collide on the existing identity).
-- README's mounting example replaced with a `Plug.Builder` wrapper —
-  `Plug.Builder.compile/3` is not a public runtime API.
-- `BundleRow.create` code interface accepts `signed_by_ca_id`.
+- Elixir 1.20.5 / OTP 29.1.3; `elixir: "~> 1.18"`; Ash 3.39, Plug 1.20,
+  Igniter 0.9. `x509` is a declared dependency.
+- `manifest.generated_at` is an ISO 8601 string (to the second by
+  default) instead of a `DateTime`, so the manifest is the same data
+  before and after a JSON round trip.
+- `Bundle.verify/2` also checks that the manifest fingerprint is the hash
+  of its asset index (`{:error, :fingerprint_mismatch}`), accepts
+  string-keyed manifests (a row read back from Postgres, a decoded
+  served manifest), and returns `{:error, {:invalid_ca_certificate, _}}`
+  for an unusable CA certificate.
+- `Publisher.publish!/2` verifies the bundle against the CA first and
+  raises on an unsigned or inconsistent one. `Publisher.current/0`
+  raises on a read error instead of returning `nil`.
+- Policies moved to the `SootContracts.DefaultPolicies.BundleRow`
+  fragment, used by both the library resource and the generated one.
+  `:public_reader` is now read-only; it could previously run every
+  action.
+- The installer writes `config :ash, default_string_length_count:
+  :codepoints`.
+- `.formatter.exs` exports `certificate_authority: 1`.
+
+### Removed
+- `SootContracts.Application` (an empty supervisor).
+- The installer's `--example` flag, which did nothing.
+- `QUALITY-REVIEW.md`; its findings are resolved.
+
+### Added
+- `SootContracts.Bundle.manifest_json/1`.
+- `test/soot_contracts/device_seam_test.exs`: `soot_device_protocol`'s
+  contract refresher, bundle verifier, stream parser, Arrow encoder and
+  telemetry pipeline run against bundles published by this library and
+  against `SootTelemetry.Plug.Ingest`.
+- `mix soot_contracts.install` generates an AshPostgres-backed
+  `BundleRow` in the host app and registers it under
+  `config :soot_contracts, bundle_row:`.
+- `BundleRow` `belongs_to :signed_by_ca`.
 
 ## [0.1.0] - 2026-04-26
 
