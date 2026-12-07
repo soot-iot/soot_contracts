@@ -17,21 +17,26 @@ defmodule Mix.Tasks.Soot.Contracts.Build do
     * `--signing-ca` (required) — `name` of the certificate authority
       that signs the bundle. It is looked up in the resource returned by
       `AshPki.certificate_authority/0`, must hold a key that can sign
-      (see `SootContracts.Bundle`), and is also the one certificate
-      placed in the bundle's `pki/trust_chain.pem`.
+      (see `SootContracts.Bundle`). The bundle's `pki/trust_chain.pem`
+      is this authority's certificate followed by its parents' up to
+      the root; all of them must be `:active`.
     * `--mqtt` (repeatable) — a module using `AshMqtt.Resource` or
       `AshMqtt.Shadow`.
     * `--stream` (repeatable) — a module using
       `SootTelemetry.Stream.Definition`.
-    * `--crl-url` — written to `pki/crl_url.txt`.
+    * `--crl-url` — written to `pki/crl_url.txt` in place of the URLs
+      derived from `config :ash_pki, crl_base_url:` (one per authority
+      in the trust chain, where `AshPki.Plug.CRL` serves them).
     * `--out` — directory to write `manifest.json` and every asset to.
       The directory is replaced. Defaults to `current` under
       `config :soot_contracts, :output_dir` when that is set (the
       installer sets it to `priv/contracts`); without either, nothing is
       written to disk.
 
-  For a trust chain of more than one certificate, call
-  `SootContracts.Bundle.assemble/1` from your own code.
+  `broker.json` comes from `config :soot_contracts, :broker`.
+
+  For any other trust chain, call `SootContracts.Bundle.assemble/1`
+  from your own code.
   """
 
   use Mix.Task
@@ -64,7 +69,7 @@ defmodule Mix.Tasks.Soot.Contracts.Build do
       SootContracts.Bundle.assemble(
         mqtt_resources: mqtt,
         telemetry_streams: streams,
-        trust_chain: [ca],
+        trust_chain: chain_to_root(ca),
         crl_url: Keyword.get(opts, :crl_url)
       )
 
@@ -96,6 +101,21 @@ defmodule Mix.Tasks.Soot.Contracts.Build do
          ) do
       {:ok, %_{} = ca} -> ca
       _ -> Mix.raise("no certificate authority named #{inspect(name)}")
+    end
+  end
+
+  # The signing authority, then its parent, and so on up to the root.
+  defp chain_to_root(%{parent_id: nil} = ca), do: [ca]
+
+  defp chain_to_root(%{parent_id: parent_id} = ca) do
+    case Ash.get(AshPki.certificate_authority(), parent_id,
+           actor: AshPki.Actors.system(:trust_loader)
+         ) do
+      {:ok, parent} ->
+        [ca | chain_to_root(parent)]
+
+      {:error, _} ->
+        Mix.raise("certificate authority #{inspect(ca.name)} names a parent that does not exist")
     end
   end
 

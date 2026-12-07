@@ -13,12 +13,12 @@ defmodule SootContracts.Test.Fixtures.Device do
   actions do
     defaults [:read, :destroy, :create]
 
-    action :reboot, :boolean do
+    action :report_fault, :boolean do
       run fn _input, _context -> {:ok, true} end
     end
 
-    action :ping, :string do
-      run fn _input, _context -> {:ok, "pong"} end
+    action :claim_config, :string do
+      run fn _input, _context -> {:ok, "config"} end
     end
   end
 
@@ -45,15 +45,28 @@ defmodule SootContracts.Test.Fixtures.Device do
       payload_format: :opaque,
       acl: :device_owned
 
-    action :reboot, topic: "tenants/:tenant_id/devices/:device_id/cmd/reboot"
+    # Served by the backend, called by the device.
+    action :report_fault, topic: "tenants/:tenant_id/devices/:device_id/fault"
 
-    action :ping,
-      topic: "tenants/:tenant_id/devices/:device_id/cmd/ping",
+    action :claim_config,
+      topic: "tenants/:tenant_id/devices/:device_id/config/claim",
       reply: true,
       timeout: 1_000,
       qos: 0,
       payload_format: :cbor,
       acl: :device_owned
+
+    # Sent by the backend, handled by the device.
+    command :reboot, topic: "tenants/:tenant_id/devices/:device_id/cmd/reboot"
+
+    command :ping,
+      topic: "tenants/:tenant_id/devices/:device_id/cmd/ping",
+      reply: true,
+      timeout: 1_000,
+      qos: 0,
+      payload_format: :empty,
+      reply_format: :cbor,
+      acl: :tenant_isolated
   end
 end
 

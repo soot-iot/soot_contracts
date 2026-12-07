@@ -78,8 +78,61 @@ defmodule SootContracts.MixTasksTest do
 
       row = Publisher.current()
       assert {:ok, _} = Bundle.verify(row, ca)
-      assert row.assets["pki/trust_chain.pem"] == ca.certificate_pem
+      assert row.assets["pki/trust_chain.pem"] == ca.certificate_pem <> "\n"
       assert row.signed_by_ca_id == ca.id
+    end
+
+    test "the trust chain is the signing CA followed by its parents up to the root", %{ca: root} do
+      intermediate =
+        AshPki.CertificateAuthority.create_intermediate!(
+          "signing",
+          root.id,
+          "/CN=signing/O=SootContracts Test",
+          %{validity_days: 30},
+          authorize?: false
+        )
+
+      Application.put_env(:ash_pki, :crl_base_url, "https://pki.example.com/crl")
+      Application.put_env(:soot_contracts, :broker, host: "mqtt.example.com")
+
+      on_exit(fn ->
+        Application.delete_env(:ash_pki, :crl_base_url)
+        Application.delete_env(:soot_contracts, :broker)
+      end)
+
+      Mix.Tasks.Soot.Contracts.Build.run(["--signing-ca", "signing"])
+
+      row = Publisher.current()
+      assert {:ok, _} = Bundle.verify(row, intermediate)
+
+      assert row.assets["pki/trust_chain.pem"] ==
+               intermediate.certificate_pem <> "\n" <> root.certificate_pem <> "\n"
+
+      assert Jason.decode!(row.assets["pki/fingerprints.json"]) ==
+               %{"fingerprints" => [intermediate.fingerprint, root.fingerprint]}
+
+      assert row.assets["pki/crl_url.txt"] ==
+               "https://pki.example.com/crl/#{intermediate.id}.crl\n" <>
+                 "https://pki.example.com/crl/#{root.id}.crl\n"
+
+      assert %{"host" => "mqtt.example.com", "port" => 8883} =
+               Jason.decode!(row.assets["broker.json"])
+    end
+
+    test "a signing CA under a revoked root is refused", %{ca: root} do
+      AshPki.CertificateAuthority.create_intermediate!(
+        "signing",
+        root.id,
+        "/CN=signing/O=SootContracts Test",
+        %{validity_days: 30},
+        authorize?: false
+      )
+
+      AshPki.CertificateAuthority.revoke!(root, authorize?: false)
+
+      assert_raise ArgumentError, ~r/is revoked, not active/, fn ->
+        Mix.Tasks.Soot.Contracts.Build.run(["--signing-ca", "signing"])
+      end
     end
 
     test "raises a usable error without --signing-ca" do

@@ -25,7 +25,9 @@ defmodule SootContracts.BundleTest do
 
       assert "topics.json" in paths
       assert "commands.json" in paths
+      assert "actions.json" in paths
       assert "shadow.json" in paths
+      refute "broker.json" in paths
       assert "streams/vibration.json" in paths
       assert "streams/vibration.arrow_schema" in paths
       assert "pki/trust_chain.pem" in paths
@@ -106,7 +108,7 @@ defmodule SootContracts.BundleTest do
       end)
     end
 
-    test "crl_url is omitted when not provided", %{ca: ca} do
+    test "crl_url is omitted when not provided and ash_pki has no crl_base_url", %{ca: ca} do
       bundle =
         Bundle.assemble(
           mqtt_resources: [Device],
@@ -115,6 +117,162 @@ defmodule SootContracts.BundleTest do
         )
 
       refute Map.has_key?(bundle.assets, "pki/crl_url.txt")
+    end
+
+    test "crl_url.txt defaults to where ash_pki serves each authority's CRL", %{ca: ca} do
+      Application.put_env(:ash_pki, :crl_base_url, "https://pki.example.com/crl")
+      on_exit(fn -> Application.delete_env(:ash_pki, :crl_base_url) end)
+      other = Helpers.fresh_ca!("other-root")
+
+      assert Bundle.assemble(trust_chain: [ca, other]).assets["pki/crl_url.txt"] ==
+               "https://pki.example.com/crl/#{ca.id}.crl\n" <>
+                 "https://pki.example.com/crl/#{other.id}.crl\n"
+
+      assert Bundle.assemble(trust_chain: [ca], crl_url: "https://x/y.crl").assets[
+               "pki/crl_url.txt"
+             ] == "https://x/y.crl\n"
+
+      refute Map.has_key?(
+               Bundle.assemble(trust_chain: [ca], crl_url: false).assets,
+               "pki/crl_url.txt"
+             )
+    end
+
+    test "the three pki assets line up", %{ca: ca} do
+      Application.put_env(:ash_pki, :crl_base_url, "https://pki.example.com/crl")
+      on_exit(fn -> Application.delete_env(:ash_pki, :crl_base_url) end)
+      other = Helpers.fresh_ca!("other-root")
+      assets = Bundle.assemble(trust_chain: [ca, other]).assets
+
+      ders =
+        for {:Certificate, der, _} <- :public_key.pem_decode(assets["pki/trust_chain.pem"]),
+            do: der
+
+      assert length(ders) == 2
+
+      assert Jason.decode!(assets["pki/fingerprints.json"]) == %{
+               "fingerprints" =>
+                 Enum.map(ders, &Base.encode16(:crypto.hash(:sha256, &1), case: :lower))
+             }
+
+      assert length(String.split(assets["pki/crl_url.txt"], "\n", trim: true)) == 2
+    end
+
+    test "commands.json has the commands, actions.json the backend-served actions" do
+      assets = Bundle.assemble(mqtt_resources: [Device, DeviceShadow]).assets
+      device = inspect(Device)
+
+      assert %{^device => [%{"name" => "reboot"} = reboot, %{"name" => "ping"} = ping]} =
+               Jason.decode!(assets["commands.json"])
+
+      assert reboot == %{
+               "name" => "reboot",
+               "topic" => "tenants/:tenant_id/devices/:device_id/cmd/reboot",
+               "reply" => false,
+               "reply_topic" => nil,
+               "timeout" => 5000,
+               "payload_format" => "json",
+               "reply_format" => nil,
+               "qos" => 1,
+               "acl" => "device_owned"
+             }
+
+      assert %{"reply" => true, "reply_format" => "cbor", "payload_format" => "empty"} = ping
+
+      assert %{^device => [%{"name" => "report_fault"}, %{"name" => "claim_config"} = claim]} =
+               Jason.decode!(assets["actions.json"])
+
+      assert Map.keys(claim) == Map.keys(reboot)
+
+      assert claim["reply_topic"] ==
+               "tenants/:tenant_id/devices/:device_id/config/claim/reply/+"
+    end
+
+    test "shadow.json as a device reads it" do
+      assets = Bundle.assemble(mqtt_resources: [Device, DeviceShadow]).assets
+      base = "tenants/:tenant_id/devices/:device_id/shadow"
+
+      assert Jason.decode!(assets["shadow.json"]) == %{
+               inspect(DeviceShadow) => %{
+                 "base" => base,
+                 "topics" => %{
+                   "desired" => %{
+                     "topic" => base <> "/desired",
+                     "direction" => "inbound",
+                     "qos" => 1,
+                     "retain" => true
+                   },
+                   "delta" => %{
+                     "topic" => base <> "/delta",
+                     "direction" => "inbound",
+                     "qos" => 1,
+                     "retain" => false
+                   },
+                   "reported" => %{
+                     "topic" => base <> "/reported",
+                     "direction" => "outbound",
+                     "qos" => 1,
+                     "retain" => true
+                   },
+                   "get" => %{
+                     "topic" => base <> "/get",
+                     "direction" => "outbound",
+                     "qos" => 1,
+                     "retain" => false
+                   }
+                 },
+                 "qos" => 1,
+                 "retain" => true,
+                 "payload_format" => "json",
+                 "acl" => "tenant_isolated",
+                 "desired_attributes" => ["led", "sample_rate"],
+                 "reported_attributes" => ["led", "sample_rate", "uptime_s"]
+               }
+             }
+    end
+
+    test "without MQTT resources the three MQTT assets are empty objects" do
+      assets = Bundle.assemble().assets
+
+      for path <- ~w(topics.json commands.json actions.json shadow.json) do
+        assert assets[path] == "{}\n"
+      end
+    end
+
+    test "broker.json comes from the :broker option" do
+      assets = Bundle.assemble(broker: [host: "mqtt.example.com"]).assets
+
+      assert Jason.decode!(assets["broker.json"]) == %{
+               "host" => "mqtt.example.com",
+               "port" => 8883,
+               "tls" => true,
+               "client_certificate" => true,
+               "mqtt_version" => 5,
+               "client_id" => "device_id",
+               "username" => "tenant_id"
+             }
+    end
+
+    test "broker.json defaults to config :soot_contracts, :broker; false leaves it out" do
+      Application.put_env(:soot_contracts, :broker,
+        host: "broker.internal",
+        port: 1883,
+        tls: false
+      )
+
+      on_exit(fn -> Application.delete_env(:soot_contracts, :broker) end)
+
+      assert %{"host" => "broker.internal", "port" => 1883, "tls" => false} =
+               Jason.decode!(Bundle.assemble().assets["broker.json"])
+
+      assert %{"host" => "other"} =
+               Jason.decode!(Bundle.assemble(broker: [host: "other"]).assets["broker.json"])
+
+      refute Map.has_key?(Bundle.assemble(broker: false).assets, "broker.json")
+    end
+
+    test "a broker without a host raises" do
+      assert_raise ArgumentError, ~r/:host/, fn -> Bundle.assemble(broker: [port: 8883]) end
     end
   end
 

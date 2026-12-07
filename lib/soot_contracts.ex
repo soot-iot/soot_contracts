@@ -4,9 +4,9 @@ defmodule SootContracts do
   declares.
 
   A bundle is a signed manifest plus text assets: the MQTT topics,
-  commands and shadows declared with `ash_mqtt`, the telemetry stream
-  schemas declared with `soot_telemetry`, and the CA certificates a
-  device should trust. Devices fetch it over mTLS from
+  commands, actions and shadows declared with `ash_mqtt`, the MQTT
+  broker to connect to, the telemetry stream schemas declared with
+  `soot_telemetry`, and the CA certificates a device should trust. Devices fetch it over mTLS from
   `/.well-known/soot/contract`.
 
     * `SootContracts.Bundle` — assemble, sign and verify a bundle.
@@ -26,7 +26,12 @@ defmodule SootContracts do
         bundle_row: MyApp.BundleRow,
         # `mix soot.contracts.build` writes the published bundle to
         # <output_dir>/current. Default: unset, nothing is written.
-        output_dir: "priv/contracts"
+        output_dir: "priv/contracts",
+        # The MQTT broker devices connect to, published as broker.json.
+        # Default: unset, no broker.json. See SootContracts.Sources.broker/1.
+        broker: [host: "mqtt.example.com", port: 8883, tls: true]
+
+  `pki/crl_url.txt` is derived from `config :ash_pki, crl_base_url:`.
   """
 
   @doc "Configured `BundleRow` resource module."

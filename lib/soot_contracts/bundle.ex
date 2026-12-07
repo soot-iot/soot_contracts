@@ -67,7 +67,16 @@ defmodule SootContracts.Bundle do
       `SootTelemetry.Stream`. Default: `[]`.
     * `:trust_chain` — list of `AshPki.CertificateAuthority` records
       to include in `pki/trust_chain.pem`. Default: `[]`.
-    * `:crl_url` — distribution-point URL for the CRL. Default: `nil`.
+      Each must be `:active` and have a certificate.
+    * `:crl_url` — a URL or list of URLs for `pki/crl_url.txt`, or
+      `false` for none. Default: the URL `AshPki.Plug.CRL` serves each
+      trust-chain authority's CRL at, which needs
+      `config :ash_pki, crl_base_url:` (see
+      `SootContracts.Sources.trust_chain/2`).
+    * `:broker` — the MQTT broker devices connect to, for
+      `broker.json`: `[host: "mqtt.example.com", port: 8883, tls: true]`,
+      or `false` for none. Default: `config :soot_contracts, :broker`
+      (see `SootContracts.Sources.broker/1`).
     * `:generated_at` — `DateTime` to stamp into the manifest (as an
       ISO 8601 string). Default: `DateTime.utc_now/0`, truncated to the
       second. Override in tests for deterministic output.
@@ -80,7 +89,14 @@ defmodule SootContracts.Bundle do
     crl_url = Keyword.get(opts, :crl_url)
     now = Keyword.get_lazy(opts, :generated_at, &now/0)
 
-    asset_blobs = build_assets(mqtt, streams, trust, crl_url)
+    broker =
+      case Keyword.get(opts, :broker) do
+        nil -> Application.get_env(:soot_contracts, :broker)
+        false -> nil
+        config -> config
+      end
+
+    asset_blobs = build_assets(mqtt, streams, trust, crl_url) ++ broker_assets(broker)
     asset_index = Map.new(asset_blobs, fn {path, body} -> {path, asset_meta(body)} end)
     fingerprint = compute_fingerprint(asset_index)
 
@@ -235,6 +251,7 @@ defmodule SootContracts.Bundle do
       [
         {"topics.json", encode_pretty(Sources.topics(mqtt))},
         {"commands.json", encode_pretty(Sources.commands(mqtt))},
+        {"actions.json", encode_pretty(Sources.actions(mqtt))},
         {"shadow.json", encode_pretty(Sources.shadows(mqtt))}
       ]
 
@@ -248,21 +265,26 @@ defmodule SootContracts.Bundle do
         ]
       end)
 
-    trust_assets =
-      case Sources.trust_chain(trust, crl_url: crl_url) do
-        %{trust_chain_pem: pem, fingerprints: fps} = entry ->
-          base = [
-            {"pki/trust_chain.pem", pem},
-            {"pki/fingerprints.json", encode_pretty(%{fingerprints: fps})}
-          ]
+    chain = Sources.trust_chain(trust, crl_url: crl_url)
 
-          case Map.get(entry, :crl_url) do
-            nil -> base
-            url -> [{"pki/crl_url.txt", url <> "\n"} | base]
-          end
-      end
+    trust_assets =
+      [
+        {"pki/trust_chain.pem", chain.trust_chain_pem},
+        {"pki/fingerprints.json", encode_pretty(%{fingerprints: chain.fingerprints})}
+      ] ++
+        case chain.crl_urls do
+          [] -> []
+          urls -> [{"pki/crl_url.txt", Enum.map_join(urls, &(&1 <> "\n"))}]
+        end
 
     mqtt_assets ++ stream_assets ++ trust_assets
+  end
+
+  defp broker_assets(config) do
+    case Sources.broker(config) do
+      nil -> []
+      broker -> [{"broker.json", encode_pretty(broker)}]
+    end
   end
 
   defp encode_pretty(value), do: CanonicalJSON.encode_pretty!(value) <> "\n"

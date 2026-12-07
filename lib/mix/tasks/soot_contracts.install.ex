@@ -344,6 +344,13 @@ if Code.ensure_loaded?(Igniter) do
 
       The published bundle is also written to `priv/contracts/current`
       (`config :soot_contracts, :output_dir`) for inspection.
+
+      Two settings the bundle takes from configuration, both optional:
+
+        # the MQTT broker devices connect to (broker.json)
+        config :soot_contracts, broker: [host: "mqtt.example.com", port: 8883, tls: true]
+        # where AshPki.Plug.CRL is reachable (pki/crl_url.txt)
+        config :ash_pki, crl_base_url: "https://pki.example.com/crl"
       """)
     end
   end

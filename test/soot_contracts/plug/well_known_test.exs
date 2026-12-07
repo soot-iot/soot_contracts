@@ -172,7 +172,7 @@ defmodule SootContracts.Plug.WellKnownTest do
 
       conn = routed_get("/.well-known/soot/contract/#{ctx.row.fingerprint}/pki/trust_chain.pem")
       assert conn.status == 200
-      assert conn.resp_body == ctx.ca.certificate_pem
+      assert conn.resp_body == ctx.ca.certificate_pem <> "\n"
     end
 
     test "works when the router itself is mounted under a prefix", ctx do
