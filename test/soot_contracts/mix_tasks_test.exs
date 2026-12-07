@@ -138,6 +138,29 @@ defmodule SootContracts.MixTasksTest do
       assert "topics.json" in decoded["changed"]
     end
 
+    test "without --before everything is added; without --after the current bundle is used",
+         %{ca: ca} do
+      row =
+        Bundle.assemble(mqtt_resources: [Device], trust_chain: [ca])
+        |> Bundle.sign(ca)
+        |> Publisher.publish!(ca)
+
+      run = fn args ->
+        ExUnit.CaptureIO.capture_io(fn -> Mix.Tasks.Soot.Contracts.Diff.run(args) end)
+        |> Jason.decode!()
+      end
+
+      assert %{"before" => nil, "added" => added, "removed" => [], "changed" => []} =
+               run.(["--after", row.fingerprint])
+
+      assert added == Enum.sort(Map.keys(row.assets))
+
+      assert %{"before" => fp, "after" => fp, "added" => [], "removed" => [], "changed" => []} =
+               run.(["--before", row.fingerprint])
+
+      assert fp == row.fingerprint
+    end
+
     test "errors out on unknown fingerprint", %{ca: ca} do
       _ = ca
 

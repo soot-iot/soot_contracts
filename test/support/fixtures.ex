@@ -81,6 +81,8 @@ defmodule SootContracts.Test.Fixtures.Domain do
   use Ash.Domain, validate_config_inclusion?: false
 
   resources do
+    allow_unregistered? true
+
     resource SootContracts.Test.Fixtures.Device
     resource SootContracts.Test.Fixtures.DeviceShadow
   end

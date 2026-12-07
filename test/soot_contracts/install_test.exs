@@ -34,6 +34,10 @@ defmodule Mix.Tasks.SootContracts.InstallTest do
     :ok
   end
 
+  defp generated_router(igniter) do
+    Rewrite.Source.get(igniter.rewrite.sources["lib/test_web/router.ex"], :content)
+  end
+
   defp project_with_router do
     test_project(
       files: %{
@@ -71,6 +75,17 @@ defmodule Mix.Tasks.SootContracts.InstallTest do
       assert info.group == :soot
       assert info.schema == [yes: :boolean]
       assert info.aliases == [y: :yes]
+    end
+  end
+
+  describe "composed by an umbrella installer" do
+    test "ignores flags meant for other installers" do
+      igniter =
+        project_with_router()
+        |> Igniter.compose_task("soot_contracts.install", ["--example", "--yes"])
+
+      assert igniter.issues == []
+      assert Enum.any?(igniter.notices, &(&1 =~ "soot_contracts installed"))
     end
   end
 
@@ -141,6 +156,11 @@ defmodule Mix.Tasks.SootContracts.InstallTest do
       diff = diff(result, only: "lib/test_web/router.ex")
       assert diff =~ "/.well-known/soot/contract"
       assert diff =~ "SootContracts.Plug.WellKnown"
+
+      router = generated_router(result)
+
+      assert router =~
+               ~r/pipe_through\(?:? ?\[?:device_mtls.*forward\(?\s*"\/\.well-known\/soot\/contract", SootContracts\.Plug\.WellKnown/s
     end
 
     test "warns when no router exists" do
@@ -148,8 +168,8 @@ defmodule Mix.Tasks.SootContracts.InstallTest do
         test_project(files: %{})
         |> Igniter.compose_task("soot_contracts.install", [])
 
-      assert Enum.any?(igniter.warnings, &(&1 =~ "No Phoenix router")) or
-               Enum.any?(igniter.notices, &(&1 =~ "soot_contracts installed"))
+      assert Enum.any?(igniter.warnings, &(&1 =~ "No Phoenix router"))
+      assert Enum.any?(igniter.notices, &(&1 =~ "soot_contracts installed"))
     end
   end
 

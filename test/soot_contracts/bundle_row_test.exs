@@ -88,6 +88,19 @@ defmodule SootContracts.BundleRowTest do
     assert current.id == v2.id
   end
 
+  test "current returns the highest version if two rows are :current", %{ca: ca} do
+    for {fp, version} <- [{"fp-x", 1}, {"fp-y", 2}] do
+      {:ok, _} = BundleRow.create(fp, version, manifest_for(fp), %{}, ca.id, authorize?: false)
+    end
+
+    assert {:ok, %{fingerprint: "fp-y"}} = BundleRow.current(authorize?: false)
+  end
+
+  test "current is a not-found error when nothing is current" do
+    assert {:error, %Ash.Error.Invalid{}} = BundleRow.current(authorize?: false)
+    assert {:ok, nil} = BundleRow.current(authorize?: false, not_found_error?: false)
+  end
+
   test "duplicate fingerprint create is rejected by the identity", %{ca: ca} do
     {:ok, _row} =
       BundleRow.create("fp-dupe", 1, manifest_for("fp-dupe"), %{}, ca.id, authorize?: false)
