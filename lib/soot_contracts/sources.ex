@@ -35,8 +35,10 @@ defmodule SootContracts.Sources do
 
   @doc """
   Map of inspected resource module name to its `mqtt` actions, each with
-  `name`, `topic`, `reply`, `timeout`, `payload_format`, `qos`. Only
-  resources that declare actions appear.
+  `name`, `topic`, `reply`, `timeout`, `payload_format`, `qos`, `acl`,
+  and for `reply: true` actions `reply_topic`: the filter
+  `<topic>/reply/+` under which `AshMqtt.Runtime.Listener` publishes the
+  result. Only resources that declare actions appear.
   """
   @spec commands([module()]) :: %{required(String.t()) => [map()]}
   def commands(resources) when is_list(resources) do
@@ -139,14 +141,21 @@ defmodule SootContracts.Sources do
   end
 
   defp action_descriptor(resource, %Action{} = a) do
-    %{
+    descriptor = %{
       name: a.name,
       topic: a.topic,
-      reply: a.reply,
+      reply: a.reply == true,
       timeout: a.timeout,
       payload_format: effective(resource, a, :payload_format),
-      qos: effective(resource, a, :qos)
+      qos: effective(resource, a, :qos),
+      acl: effective(resource, a, :acl)
     }
+
+    # ash_mqtt's listener answers a `reply: true` action on
+    # `<topic>/reply/<id>`, where the caller picks the id.
+    if descriptor.reply,
+      do: Map.put(descriptor, :reply_topic, a.topic <> "/reply/+"),
+      else: descriptor
   end
 
   defp effective(resource, entity, key) do

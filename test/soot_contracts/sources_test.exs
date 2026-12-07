@@ -80,7 +80,8 @@ defmodule SootContracts.SourcesTest do
                reply: false,
                timeout: 5_000,
                payload_format: :json,
-               qos: 1
+               qos: 1,
+               acl: :tenant_isolated
              }
     end
 
@@ -92,8 +93,10 @@ defmodule SootContracts.SourcesTest do
                topic: "tenants/:tenant_id/devices/:device_id/cmd/ping",
                reply: true,
                timeout: 1_000,
-               payload_format: :opaque,
-               qos: 0
+               payload_format: :cbor,
+               qos: 0,
+               acl: :device_owned,
+               reply_topic: "tenants/:tenant_id/devices/:device_id/cmd/ping/reply/+"
              }
     end
 

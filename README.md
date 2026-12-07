@@ -64,7 +64,7 @@ A bundle is a manifest plus assets. Every asset is text.
 | path | contents |
 |---|---|
 | `topics.json` | `{"<Resource module>": [topic, ...]}`; each topic has `pattern`, `as`, `direction`, `qos`, `retain`, `payload_format`, `acl` |
-| `commands.json` | `{"<Resource module>": [action, ...]}` for resources that declare `mqtt` actions; each has `name`, `topic`, `reply`, `timeout` (ms), `payload_format`, `qos` |
+| `commands.json` | `{"<Resource module>": [action, ...]}` for resources that declare `mqtt` actions; each has `name`, `topic`, `reply`, `timeout` (ms), `payload_format`, `qos`, `acl`, and with `reply: true` also `reply_topic` (`<topic>/reply/+`) |
 | `shadow.json` | `{"<Resource module>": {...}}` for resources using `AshMqtt.Shadow`: `base`, `qos`, `retain`, `payload_format`, `desired_attributes`, `reported_attributes` |
 | `streams/<name>.json` | per stream: `name`, `schema_fingerprint`, `ingest_endpoint`, `sequence_field`, `tenant_scope`, `retention` |
 | `streams/<name>.arrow_schema` | per stream: the schema descriptor the fingerprint is computed from (JSON, see below) |

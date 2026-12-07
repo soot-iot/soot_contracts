@@ -58,6 +58,9 @@ and the project adheres to semantic versioning.
 - `QUALITY-REVIEW.md`; its findings are resolved.
 
 ### Added
+- `commands.json` entries carry the action's `acl` and, for
+  `reply: true` actions, `reply_topic` (`<topic>/reply/+`), following
+  ash_mqtt's action ACLs and reply-topic rule.
 - `SootContracts.Bundle.manifest_json/1`.
 - `test/soot_contracts/device_seam_test.exs`: `soot_device_protocol`'s
   contract refresher, bundle verifier, stream parser, Arrow encoder and

@@ -12,6 +12,14 @@ defmodule SootContracts.Test.Fixtures.Device do
 
   actions do
     defaults [:read, :destroy, :create]
+
+    action :reboot, :boolean do
+      run fn _input, _context -> {:ok, true} end
+    end
+
+    action :ping, :string do
+      run fn _input, _context -> {:ok, "pong"} end
+    end
   end
 
   mqtt do
@@ -44,7 +52,8 @@ defmodule SootContracts.Test.Fixtures.Device do
       reply: true,
       timeout: 1_000,
       qos: 0,
-      payload_format: :opaque
+      payload_format: :cbor,
+      acl: :device_owned
   end
 end
 
