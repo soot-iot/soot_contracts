@@ -6,8 +6,8 @@ defmodule SootContracts do
   A bundle is a signed manifest plus text assets: the MQTT topics,
   commands, actions and shadows declared with `ash_mqtt`, the MQTT
   broker to connect to, the telemetry stream schemas declared with
-  `soot_telemetry`, and the CA certificates a device should trust. Devices fetch it over mTLS from
-  `/.well-known/soot/contract`.
+  `soot_telemetry`, and the CA certificates a device should trust.
+  Devices fetch it over mTLS from `/.well-known/soot/contract`.
 
     * `SootContracts.Bundle` — assemble, sign and verify a bundle.
     * `SootContracts.Sources` — what goes into each asset.

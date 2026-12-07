@@ -186,6 +186,76 @@ defmodule SootContracts.DeviceSeamTest do
     end
   end
 
+  describe "what the device needs for MQTT, as fetched by its refresher" do
+    setup ctx do
+      publish!(ctx.ca, broker: [host: "mqtt.example.com"])
+      refresher = start_refresher(ctx)
+      assert {:ok, :updated} = Refresh.refresh(refresher)
+      {:ok, %DeviceBundle{assets: assets}} = Refresh.current(refresher)
+      {:ok, assets: assets}
+    end
+
+    @descriptor_keys ~w(acl name payload_format qos reply reply_format reply_topic timeout topic)
+
+    test "commands.json: the commands it has to subscribe to and answer", %{assets: assets} do
+      assert %{"SootContracts.Test.Fixtures.Device" => [reboot, ping]} =
+               Jason.decode!(assets["commands.json"])
+
+      assert Enum.sort(Map.keys(reboot)) == @descriptor_keys
+      assert Enum.sort(Map.keys(ping)) == @descriptor_keys
+
+      assert %{
+               "name" => "reboot",
+               "topic" => "tenants/:tenant_id/devices/:device_id/cmd/reboot",
+               "reply" => false,
+               "reply_topic" => nil
+             } = reboot
+
+      assert %{"name" => "ping", "reply" => true, "reply_format" => "cbor"} = ping
+      assert ping["reply_topic"] == ping["topic"] <> "/reply/+"
+    end
+
+    test "actions.json: the backend actions it may call", %{assets: assets} do
+      assert %{"SootContracts.Test.Fixtures.Device" => [fault, claim]} =
+               Jason.decode!(assets["actions.json"])
+
+      assert Enum.sort(Map.keys(fault)) == @descriptor_keys
+      assert %{"name" => "report_fault", "reply" => false} = fault
+      assert %{"name" => "claim_config", "reply" => true} = claim
+      assert claim["reply_topic"] == claim["topic"] <> "/reply/+"
+    end
+
+    test "shadow.json: base, the four topics, qos and attribute lists", %{assets: assets} do
+      assert %{"SootContracts.Test.Fixtures.DeviceShadow" => shadow} =
+               Jason.decode!(assets["shadow.json"])
+
+      assert Enum.sort(Map.keys(shadow)) ==
+               ~w(acl base desired_attributes payload_format qos reported_attributes retain topics)
+
+      assert Enum.sort(Map.keys(shadow["topics"])) == ~w(delta desired get reported)
+
+      for {suffix, topic} <- shadow["topics"] do
+        assert topic["topic"] == shadow["base"] <> "/" <> suffix
+        assert Enum.sort(Map.keys(topic)) == ~w(direction qos retain topic)
+      end
+
+      assert shadow["topics"]["desired"]["direction"] == "inbound"
+      assert shadow["topics"]["reported"]["direction"] == "outbound"
+    end
+
+    test "broker.json: where to connect and as whom", %{assets: assets} do
+      assert Jason.decode!(assets["broker.json"]) == %{
+               "host" => "mqtt.example.com",
+               "port" => 8883,
+               "tls" => true,
+               "client_certificate" => true,
+               "mqtt_version" => 5,
+               "client_id" => "device_id",
+               "username" => "tenant_id"
+             }
+    end
+  end
+
   describe "what the device needs per telemetry stream" do
     setup ctx do
       row = publish!(ctx.ca)

@@ -10,6 +10,14 @@ it, the moduledocs and the tests in step with the code.
   without changing the device side. `test/soot_contracts/device_seam_test.exs`
   runs the device's code (test-only dependency on its `main`) against this
   library; a failure there means the two sides disagree.
+- Asset shapes are documented in README.md ("Bundle layout"). Keys are
+  only added, never renamed or removed. `commands.json` is ash_mqtt's
+  `command_descriptors/1` (device-handled); backend-served actions go in
+  `actions.json`.
+- `Publisher.publish!/2` must stay one transaction on transactional data
+  layers; the `one_current` identity (partial unique index) is what
+  guarantees a single current row. `test/integration/generated_app_check.exs`
+  has the concurrency checks.
 - `BundleRow` is resolved through `SootContracts.bundle_row/0` and the CA
   through `AshPki.certificate_authority/0`; do not name the default
   resource modules in library code.

@@ -46,7 +46,7 @@
   "rewrite": {:hex, :rewrite, "1.3.1", "becde22c8d6edb7d032cc72fd412ba00584648f0709430cebb4e93ccc3e8ef1b", [:mix], [{:glob_ex, "~> 0.1", [hex: :glob_ex, repo: "hexpm", optional: false]}, {:sourceror, "~> 1.0", [hex: :sourceror, repo: "hexpm", optional: false]}, {:text_diff, "~> 0.1", [hex: :text_diff, repo: "hexpm", optional: false]}], "hexpm", "20b33e1161bcba0a30d842d983c08bfbb6baad83238399067364a5d2c5a206ae"},
   "simple_sat": {:hex, :simple_sat, "0.1.4", "39baf72cdca14f93c0b6ce2b6418b72bbb67da98fa9ca4384e2f79bbc299899d", [:mix], [], "hexpm", "3569b68e346a5fd7154b8d14173ff8bcc829f2eb7b088c30c3f42a383443930b"},
   "sobelow": {:hex, :sobelow, "0.19.0", "4cb8f53e56c59db25bc0453e97b8efb174bd14d4cbf0e0a324f3d4a5a8125df7", [:mix], [{:jason, "~> 1.0", [hex: :jason, repo: "hexpm", optional: false]}], "hexpm", "8d99af19f261075b790a356c41ac95a3c9bf6b0daf8f31babdb2114cb72275e5"},
-  "soot_core": {:git, "https://github.com/soot-iot/soot_core.git", "c3126207b3f0884be4ca7c84d69a1af22e1e6835", [branch: "main"]},
+  "soot_core": {:git, "https://github.com/soot-iot/soot_core.git", "fd170b41252b41142b9e4ad0ec4b1818c83a309c", [branch: "main"]},
   "soot_device_protocol": {:git, "https://github.com/soot-iot/soot_device_protocol.git", "fe5b99d28300760b1042a262f4099d4a034537a0", [branch: "main"]},
   "soot_telemetry": {:git, "https://github.com/soot-iot/soot_telemetry.git", "6fd6d81919f41fabe51391405f6f10be16053bc4", [branch: "main"]},
   "sourceror": {:hex, :sourceror, "1.13.0", "96bec2d8e5b183979fb70bd4d461b69db47fdc90871da599fababe76f7dae493", [:mix], [], "hexpm", "d72dd66dd2b82cc8e818b54ba0ab2ef0314c83ffcf231b1ad2ade00fa2ee3375"},
