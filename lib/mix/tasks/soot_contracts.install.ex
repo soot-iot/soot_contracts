@@ -6,7 +6,7 @@ defmodule Mix.Tasks.SootContracts.Install.Docs do
   end
 
   def example do
-    "mix igniter.install soot_contracts"
+    "mix igniter.install soot_contracts@github:soot-iot/soot_contracts"
   end
 
   def long_doc do
@@ -281,7 +281,7 @@ if Code.ensure_loaded?(Igniter) do
           |> Igniter.add_warning("""
           No Phoenix router found. The /.well-known/soot/contract
           device-facing endpoint was not mounted. After your router is
-          set up, re-run `mix igniter.install soot_contracts`, or mount
+          set up, re-run `mix soot_contracts.install`, or mount
           `SootContracts.Plug.WellKnown` yourself behind `AshPki.Plug.MTLS`.
           """)
 
@@ -360,7 +360,7 @@ else
       `{:igniter, "~> 0.9"}` to your project deps and try again, or
       invoke via:
 
-          mix igniter.install soot_contracts
+          mix igniter.install soot_contracts@github:soot-iot/soot_contracts
 
       For more information, see https://hexdocs.pm/igniter
       """)

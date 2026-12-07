@@ -16,7 +16,7 @@ The device-side consumer is
 ## Installation
 
 ```sh
-mix igniter.install soot_contracts
+mix igniter.install soot_contracts@github:soot-iot/soot_contracts
 ```
 
 `mix soot_contracts.install` (see its docs) generates an
