@@ -27,8 +27,15 @@ and the project adheres to semantic versioning.
 - `config :soot_contracts, :output_dir` was written by the installer and
   read by nothing. `mix soot.contracts.build` now writes the published
   bundle to `<output_dir>/current` unless `--out` says otherwise.
+- The installer generated a `BundleRow` in `SootContracts.Domain`, which
+  does not list it, so `mix ash.codegen` never produced the
+  `bundle_rows` table. It now generates an `<App>.Contracts` domain that
+  lists the resource and registers that domain in `:ash_domains`
+  (instead of `SootContracts.Domain`).
 - The installer generated a `BundleRow` pointing at
   `<App>.CertificateAuthority` even when the project has no such module.
+- The installer's notice claimed the endpoint was mounted when no router
+  was found, and suggested `mix ash.codegen --name ...`.
 
 ### Changed
 - Elixir 1.20.5 / OTP 29.1.3; `elixir: "~> 1.18"`; Ash 3.39, Plug 1.20,
@@ -56,6 +63,8 @@ and the project adheres to semantic versioning.
 - `SootContracts.Application` (an empty supervisor).
 - The installer's `--example` flag, which did nothing.
 - `QUALITY-REVIEW.md`; its findings are resolved.
+- The copied `priv/credo/checks/no_authorize_false.ex`; `.credo.exs` uses
+  `AshPki.Credo.NoAuthorizeFalse`, which ash_pki now ships.
 
 ### Added
 - `commands.json` entries carry the action's `acl` and, for
@@ -66,6 +75,10 @@ and the project adheres to semantic versioning.
   contract refresher, bundle verifier, stream parser, Arrow encoder and
   telemetry pipeline run against bundles published by this library and
   against `SootTelemetry.Plug.Ingest`.
+- `test/integration/generated_app.sh` (CI job `generated-app`): the
+  installer, migrations, `mix soot.contracts.build` / `diff`, an
+  `openssl` check of the manifest signature, and publisher and plug
+  checks in a generated application on Postgres.
 - `mix soot_contracts.install` generates an AshPostgres-backed
   `BundleRow` in the host app and registers it under
   `config :soot_contracts, bundle_row:`.

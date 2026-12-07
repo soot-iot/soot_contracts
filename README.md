@@ -19,9 +19,9 @@ The device-side consumer is
 mix igniter.install soot_contracts
 ```
 
-`mix soot_contracts.install` (see its docs) registers
-`SootContracts.Domain`, generates an AshPostgres-backed `BundleRow`
-resource in your app, and mounts the plug in the router scope that pipes
+`mix soot_contracts.install` (see its docs) generates an
+AshPostgres-backed `BundleRow` resource and the `<App>.Contracts` domain
+that lists it, and mounts the plug in the router scope that pipes
 through `:device_mtls`. It is also composed by `mix soot.install`.
 
 A host that compiles Ash resources needs
@@ -167,11 +167,14 @@ you. Publishing is not transactional, so run it from one place.
 without a database. The schema lives in the
 `SootContracts.Resource.BundleRow` extension and the policies in the
 `SootContracts.DefaultPolicies.BundleRow` fragment; a host uses both in
-its own AshPostgres resource and registers it:
+its own AshPostgres resource, lists that resource in one of its own
+domains (so `mix ash.codegen` creates the table), and registers it:
 
 ```elixir
 config :soot_contracts, bundle_row: MyApp.BundleRow
 ```
+
+The installer generates all three.
 
 Manifest and assets are stored as map attributes (`jsonb` on Postgres),
 which is why assets must be text.
@@ -257,6 +260,11 @@ prints the same as JSON with only the paths under `changed`. Without
 
 ```sh
 mix test
+
+# installer and tasks in a generated app on Postgres (creates and drops
+# the database it is given)
+DATABASE_URL=ecto://postgres:postgres@127.0.0.1:5432/soot_contracts_generated_app \
+  test/integration/generated_app.sh
 ```
 
 The checks CI runs are listed in `.github/workflows/elixir.yml`.

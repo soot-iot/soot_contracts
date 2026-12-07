@@ -109,7 +109,7 @@ defmodule SootContracts.Test.Fixtures.Vibration do
     fields do
       field :ts, :timestamp_us, required: true
       field :ingest_ts, :timestamp_us, server_set: true
-      field :device_id, :string, dictionary: true, required: true
+      field :device_id, :string, dictionary: true, server_set: true, required: true
       field :tenant_id, :string, dictionary: true, server_set: true, required: true
       field :axis_x, :float32
       field :sequence, :uint64, monotonic: true
@@ -176,10 +176,11 @@ defmodule SootContracts.Test.CapturingWriter do
   end
 end
 
-defmodule SootContracts.Test.AssignActor do
+defmodule SootContracts.Test.AssignDevice do
   @moduledoc """
-  Stands in for `AshPki.Plug.MTLS`: assigns the actor it would produce
-  after verifying a client certificate.
+  Stands in for the `:device_mtls` pipeline (`AshPki.Plug.MTLS` and
+  `SootCore.Plug.MTLS.Resolver`): assigns the authenticated device the
+  ingest plug reads.
   """
   @behaviour Plug
 
@@ -188,7 +189,11 @@ defmodule SootContracts.Test.AssignActor do
 
   @impl true
   def call(conn, _opts) do
-    Plug.Conn.assign(conn, :ash_pki_actor, Application.fetch_env!(:soot_contracts, :test_actor))
+    Plug.Conn.assign(
+      conn,
+      :soot_core_device,
+      Application.fetch_env!(:soot_contracts, :test_device)
+    )
   end
 end
 
@@ -200,7 +205,7 @@ defmodule SootContracts.Test.Backend do
   """
   use Plug.Router
 
-  plug(SootContracts.Test.AssignActor)
+  plug(SootContracts.Test.AssignDevice)
   plug(:match)
   plug(:dispatch)
 

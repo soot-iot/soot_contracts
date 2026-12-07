@@ -34,6 +34,16 @@ defmodule Mix.Tasks.SootContracts.InstallTest do
     :ok
   end
 
+  defp generated_source(igniter, path) do
+    source = igniter.rewrite.sources[path]
+
+    assert source,
+           "expected #{inspect(path)} to have been generated, but it was not. " <>
+             "Created files: #{inspect(Map.keys(igniter.rewrite.sources))}"
+
+    Rewrite.Source.get(source, :content)
+  end
+
   defp generated_router(igniter) do
     Rewrite.Source.get(igniter.rewrite.sources["lib/test_web/router.ex"], :content)
   end
@@ -97,14 +107,34 @@ defmodule Mix.Tasks.SootContracts.InstallTest do
   end
 
   describe "domain registration" do
-    test "registers SootContracts.Domain in operator's :ash_domains" do
+    test "generates the app's Contracts domain listing the BundleRow" do
+      result =
+        project_with_router()
+        |> Igniter.compose_task("soot_contracts.install", [])
+
+      content = generated_source(result, "lib/test/contracts.ex")
+
+      assert content =~ "defmodule Test.Contracts"
+      assert content =~ "use Ash.Domain, otp_app: :test"
+      assert content =~ "resource(Test.BundleRow)"
+    end
+
+    test "registers that domain, not the library's, in the app's :ash_domains" do
       result =
         project_with_router()
         |> Igniter.compose_task("soot_contracts.install", [])
 
       diff = diff(result, only: "config/config.exs")
-      assert diff =~ "SootContracts.Domain"
-      assert diff =~ "ash_domains:"
+      assert diff =~ "ash_domains: [Test.Contracts]"
+      refute diff =~ "SootContracts.Domain"
+    end
+
+    test "running the installer twice does not churn the domain" do
+      project_with_router()
+      |> Igniter.compose_task("soot_contracts.install", [])
+      |> apply_igniter!()
+      |> Igniter.compose_task("soot_contracts.install", [])
+      |> assert_unchanged("lib/test/contracts.ex")
     end
   end
 
@@ -170,6 +200,16 @@ defmodule Mix.Tasks.SootContracts.InstallTest do
 
       assert Enum.any?(igniter.warnings, &(&1 =~ "No Phoenix router"))
       assert Enum.any?(igniter.notices, &(&1 =~ "soot_contracts installed"))
+      assert Enum.any?(igniter.notices, &(&1 =~ "is NOT mounted"))
+    end
+
+    test "the notice says the endpoint is mounted when it is" do
+      igniter =
+        project_with_router()
+        |> Igniter.compose_task("soot_contracts.install", [])
+
+      assert Enum.any?(igniter.notices, &(&1 =~ "is mounted in the router scope"))
+      refute Enum.any?(igniter.notices, &(&1 =~ "NOT mounted"))
     end
   end
 
@@ -230,23 +270,13 @@ defmodule Mix.Tasks.SootContracts.InstallTest do
         project_with_router()
         |> Igniter.compose_task("soot_contracts.install", [])
 
-      assert Enum.any?(igniter.notices, &(&1 =~ "mix ash.codegen --name install_soot_contracts"))
+      assert Enum.any?(igniter.notices, &(&1 =~ "mix ash.codegen install_soot_contracts"))
       assert Enum.any?(igniter.notices, &(&1 =~ "mix ash.setup"))
     end
   end
 
   describe "AshPostgres consumer resources" do
     @resource_path "lib/test/bundle_row.ex"
-
-    defp generated_source(igniter, path) do
-      source = igniter.rewrite.sources[path]
-
-      assert source,
-             "expected #{inspect(path)} to have been generated, but it was not. " <>
-               "Created files: #{inspect(Map.keys(igniter.rewrite.sources))}"
-
-      Rewrite.Source.get(source, :content)
-    end
 
     test "generates the BundleRow consumer resource module under lib/<app>/" do
       project_with_router()
@@ -264,7 +294,7 @@ defmodule Mix.Tasks.SootContracts.InstallTest do
       assert content =~ "defmodule Test.BundleRow"
       assert content =~ "use Ash.Resource"
       assert content =~ "otp_app: :test"
-      assert content =~ "domain: SootContracts.Domain"
+      assert content =~ "domain: Test.Contracts"
       assert content =~ "data_layer: AshPostgres.DataLayer"
       assert content =~ "extensions: [SootContracts.Resource.BundleRow]"
       assert content =~ ~s|table("bundle_rows")|
@@ -323,6 +353,7 @@ defmodule Mix.Tasks.SootContracts.InstallTest do
         result
         |> generated_source(@resource_path)
         |> String.replace("defmodule Test.BundleRow", "defmodule InstallTest.BundleRow")
+        |> String.replace("domain: Test.Contracts", "domain: SootContracts.Domain")
         |> String.replace("AshPostgres.DataLayer", "Ash.DataLayer.Ets")
         |> String.replace(~r/postgres do.*?end\n/s, "")
 

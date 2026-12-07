@@ -7,7 +7,7 @@ defmodule SootContracts.DefaultPolicies.BundleRow do
   definition:
 
       use Ash.Resource,
-        domain: SootContracts.Domain,
+        domain: MyApp.Contracts,
         data_layer: AshPostgres.DataLayer,
         authorizers: [Ash.Policy.Authorizer],
         extensions: [SootContracts.Resource.BundleRow],

@@ -15,7 +15,6 @@ defmodule SootContracts.DeviceSeamTest do
   """
   use ExUnit.Case, async: false
 
-  alias AshPki.Plug.MTLS.Actor
   alias SootContracts.{Bundle, Publisher}
   alias SootContracts.Test.{Backend, CapturingWriter, Helpers}
   alias SootContracts.Test.Fixtures.{Device, DeviceShadow, Vibration}
@@ -34,21 +33,12 @@ defmodule SootContracts.DeviceSeamTest do
 
     ca = Helpers.fresh_ca!()
 
-    actor = %Actor{
-      certificate_id: Ash.UUID.generate(),
-      issuer_id: nil,
-      subject_dn: "/CN=device-001",
-      serial: "1",
-      fingerprint: "deadbeef",
-      san: [],
-      pem: "",
-      raw_cert: nil
-    }
+    device = %{id: Ash.UUID.generate(), tenant_id: Ash.UUID.generate(), state: :operational}
 
-    Application.put_env(:soot_contracts, :test_actor, actor)
-    on_exit(fn -> Application.delete_env(:soot_contracts, :test_actor) end)
+    Application.put_env(:soot_contracts, :test_device, device)
+    on_exit(fn -> Application.delete_env(:soot_contracts, :test_device) end)
 
-    {:ok, ca: ca}
+    {:ok, ca: ca, device: device}
   end
 
   defp publish!(ca, opts \\ []) do
@@ -233,21 +223,19 @@ defmodule SootContracts.DeviceSeamTest do
       assert Enum.map(fields, & &1.name) == ~w(ts ingest_ts device_id tenant_id axis_x sequence)
       assert Descriptor.monotonic_field(fields) == "sequence"
 
-      assert Enum.map(Descriptor.client_fields(fields), & &1.name) ==
-               ~w(ts device_id axis_x sequence)
+      assert Enum.map(Descriptor.client_fields(fields), & &1.name) == ~w(ts axis_x sequence)
     end
 
     test "is enough for the device's Arrow encoder", %{streams: streams} do
-      row = %{"ts" => ~U[2026-04-26 12:00:00.000000Z], "device_id" => "d1", "axis_x" => 0.5}
+      row = %{"ts" => ~U[2026-04-26 12:00:00.000000Z], "axis_x" => 0.5}
 
       assert {:ok, %{body: body}} =
                Encoder.Arrow.encode(streams["vibration"].descriptor, [{7, row}])
 
       assert {:ok, [decoded]} = Encoder.Arrow.decode(body)
 
-      assert Map.keys(decoded) |> Enum.sort() == ~w(axis_x device_id sequence ts)
+      assert Map.keys(decoded) |> Enum.sort() == ~w(axis_x sequence ts)
       assert decoded["sequence"] == 7
-      assert decoded["device_id"] == "d1"
     end
   end
 
@@ -275,7 +263,7 @@ defmodule SootContracts.DeviceSeamTest do
              base_url: "https://backend.test",
              storage: storage,
              auto_flush?: false,
-             streams: [{"vibration", %{mode: :immediate, static: %{"device_id" => "d1"}}}]
+             streams: [{"vibration", %{mode: :immediate}}]
            ] ++ http}
         )
 
@@ -306,10 +294,12 @@ defmodule SootContracts.DeviceSeamTest do
 
       assert {:ok, [row]} = Encoder.Arrow.decode(batch.body)
       assert row["axis_x"] == 0.25
-      assert row["device_id"] == "d1"
       assert row["sequence"] == sequence
-      refute Map.has_key?(row, "tenant_id")
-      refute Map.has_key?(row, "ingest_ts")
+      assert Map.keys(row) |> Enum.sort() == ~w(axis_x sequence ts)
+
+      # server_set columns come from the authenticated device, not the body
+      assert batch.device_id == ctx.device.id
+      assert batch.tenant_id == ctx.device.tenant_id
     end
   end
 end

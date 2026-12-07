@@ -20,7 +20,7 @@ defmodule SootContracts.Resource.BundleRow do
       defmodule MyApp.BundleRow do
         use Ash.Resource,
           otp_app: :my_app,
-          domain: SootContracts.Domain,
+          domain: MyApp.Contracts,
           data_layer: AshPostgres.DataLayer,
           authorizers: [Ash.Policy.Authorizer],
           extensions: [SootContracts.Resource.BundleRow],
@@ -36,9 +36,11 @@ defmodule SootContracts.Resource.BundleRow do
         end
       end
 
-  Register the module with
-  `config :soot_contracts, bundle_row: MyApp.BundleRow`;
-  `mix soot_contracts.install` does both steps.
+  List the resource in a domain of your own (`MyApp.Contracts` above)
+  that is in your app's `:ash_domains`: `mix ash.codegen` only creates
+  tables for resources it finds that way. Then register the module with
+  `config :soot_contracts, bundle_row: MyApp.BundleRow`.
+  `mix soot_contracts.install` does all of this.
   """
 
   @soot_contracts %Spark.Dsl.Section{

@@ -16,7 +16,10 @@ it, the moduledocs and the tests in step with the code.
 - Policies live in `SootContracts.DefaultPolicies.BundleRow` only; the
   installer template and the default resource both use that fragment.
 - Library code passes `SootContracts.Actors.system/1` actors, never
-  `authorize?: false` (enforced by `priv/credo/checks/no_authorize_false.ex`).
+  `authorize?: false` (enforced by ash_pki's `AshPki.Credo.NoAuthorizeFalse`
+  check, enabled in `.credo.exs`).
+- `test/integration/generated_app.sh` runs the installer and the mix tasks
+  in a generated app on Postgres (needs `DATABASE_URL`); CI runs it.
 - Checks: `mix format --check-formatted`, `mix compile --warnings-as-errors`,
   `mix credo --strict`, `mix sobelow`, `mix test`, `mix dialyzer`,
   `mix deps.unlock --check-unused`, `mix deps.audit`.
