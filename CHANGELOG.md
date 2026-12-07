@@ -6,6 +6,14 @@ and the project adheres to semantic versioning.
 
 ## [Unreleased]
 
+### Security
+- `mix soot.contracts.build` read the signing CA as ash_pki's
+  `:trust_loader` system actor, the only reason that actor was allowed
+  to see CA private keys. It now reads it as `:issuer`, and ash_pki no
+  longer shows the key descriptor to `:trust_loader`. `Bundle.sign/2`
+  raises an `ArgumentError` naming the fix when it is handed a CA whose
+  key descriptor was withheld.
+
 ### Fixed
 - `Plug.WellKnown` answered `404 no_route` for every request when mounted
   with `forward "/.well-known/soot/contract", ...`, which is how the

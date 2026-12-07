@@ -119,9 +119,21 @@ defmodule SootContracts.Bundle do
   (the CA's certificate fingerprint) and `manifest.signature`
   populated.
 
-  Raises `ArgumentError` when the CA's key strategy cannot sign.
+  The CA record has to carry its key descriptor: read it as
+  `AshPki.Actors.system(:issuer)`. Every other actor, admins and
+  `:trust_loader` included, gets `%Ash.ForbiddenField{}` in its place.
+
+  Raises `ArgumentError` when the key descriptor was withheld or the
+  CA's key strategy cannot sign.
   """
   @spec sign(map(), map()) :: map()
+  def sign(_bundle, %{key_descriptor: %Ash.ForbiddenField{}} = ca) do
+    raise ArgumentError,
+          "cannot sign with certificate authority #{inspect(Map.get(ca, :name))}: its key " <>
+            "descriptor was withheld from the actor that read it. Read the signing CA as " <>
+            "AshPki.Actors.system(:issuer)."
+  end
+
   def sign(%{manifest: manifest} = bundle, %{key_strategy: _, key_descriptor: _} = ca) do
     signature = sign_body(ca, signing_body(manifest))
 

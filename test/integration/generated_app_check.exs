@@ -19,7 +19,7 @@ end
 row_module = SootContracts.bundle_row()
 publisher = SootContracts.Actors.system(:publisher)
 ca_module = AshPki.certificate_authority()
-{:ok, ca} = ca_module.get_by_name("intermediate", actor: AshPki.Actors.system(:trust_loader))
+{:ok, ca} = ca_module.get_by_name("intermediate", actor: AshPki.Actors.system(:issuer))
 {:ok, root} = Ash.get(ca_module, ca.parent_id, actor: AshPki.Actors.system(:trust_loader))
 
 check.("the configured BundleRow is the generated one", fn ->

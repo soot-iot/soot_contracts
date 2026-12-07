@@ -277,6 +277,27 @@ defmodule SootContracts.BundleTest do
   end
 
   describe "sign/2 + verify/2" do
+    test "only a CA read as a signing actor can sign", %{ca: ca} do
+      bundle = Bundle.assemble(mqtt_resources: [Device], trust_chain: [ca])
+
+      for actor <- [AshPki.Actors.system(:trust_loader), AshPki.Actors.admin()] do
+        {:ok, withheld} = AshPki.CertificateAuthority.get_by_name(ca.name, actor: actor)
+        assert %Ash.ForbiddenField{} = withheld.key_descriptor
+
+        assert_raise ArgumentError,
+                     ~r/Read the signing CA as\s+AshPki.Actors.system\(:issuer\)/,
+                     fn ->
+                       Bundle.sign(bundle, withheld)
+                     end
+      end
+
+      {:ok, as_issuer} =
+        AshPki.CertificateAuthority.get_by_name(ca.name, actor: AshPki.Actors.system(:issuer))
+
+      signed = Bundle.sign(bundle, as_issuer)
+      assert {:ok, ^signed} = Bundle.verify(signed, ca)
+    end
+
     test "signed bundles verify against the same CA", %{ca: ca} do
       signed =
         Bundle.assemble(

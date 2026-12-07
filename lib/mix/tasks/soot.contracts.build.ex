@@ -95,9 +95,13 @@ defmodule Mix.Tasks.Soot.Contracts.Build do
     end
   end
 
+  # Read as the `:issuer` subsystem: signing needs the CA's key
+  # descriptor, which ash_pki's field policy shows to the signing actors
+  # only. The parents further down are read for their certificates and
+  # stay with `:trust_loader`, which does not get to see keys.
   defp fetch_ca!(name) do
     case AshPki.certificate_authority().get_by_name(name,
-           actor: AshPki.Actors.system(:trust_loader)
+           actor: AshPki.Actors.system(:issuer)
          ) do
       {:ok, %_{} = ca} -> ca
       _ -> Mix.raise("no certificate authority named #{inspect(name)}")
