@@ -76,7 +76,7 @@ if Code.ensure_loaded?(Igniter) do
         only: nil,
         # Honoured by `mix igniter.install soot_contracts` only; see
         # `compose_ash_postgres/1` for a direct `mix soot_contracts.install`.
-        installs: [{:ash_postgres, "~> 2.6"}],
+        installs: [{:ash_postgres, "~> 2.16"}],
         composes: ["ash_postgres.install"],
         schema: [yes: :boolean],
         defaults: [yes: false],
@@ -186,7 +186,7 @@ if Code.ensure_loaded?(Igniter) do
 
         true ->
           igniter
-          |> Igniter.Project.Deps.add_dep({:ash_postgres, "~> 2.6"}, yes?: yes?)
+          |> Igniter.Project.Deps.add_dep({:ash_postgres, "~> 2.16"}, yes?: yes?)
           |> Igniter.apply_and_fetch_dependencies(yes: yes?, error_on_abort?: true)
           |> Igniter.compose_task("ash_postgres.install", argv)
       end

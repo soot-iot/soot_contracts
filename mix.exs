@@ -75,7 +75,7 @@ defmodule SootContracts.MixProject do
 
   defp deps do
     [
-      {:ash, "~> 3.39"},
+      {:ash, "~> 3.40"},
       {:ash_pki, github: "soot-iot/ash_pki", branch: "main"},
       {:soot_core, github: "soot-iot/soot_core", branch: "main"},
       {:ash_mqtt, github: "soot-iot/ash_mqtt", branch: "main"},
