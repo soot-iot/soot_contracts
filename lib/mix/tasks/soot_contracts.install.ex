@@ -439,11 +439,13 @@ if Code.ensure_loaded?(Igniter) do
 
         mix ash.setup                     # create the database, run the migration
 
-      Then publish a contract bundle, naming the signing CA and the
-      modules that make up the contract:
+      Then publish a contract bundle, naming the signing CA:
 
-        mix soot.contracts.build --signing-ca <ca-name> \\
-              --mqtt MyApp.Device --stream MyApp.Telemetry.Vibration
+        mix soot.contracts.build --signing-ca <ca-name>
+
+      It bundles the streams under `config :soot_telemetry, streams:`
+      and the MQTT resources of the application's Ash domains
+      (`--stream` / `--mqtt` name others).
 
       The published bundle is also written to `priv/contracts/current`
       (`config :soot_contracts, :output_dir`) for inspection.

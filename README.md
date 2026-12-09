@@ -50,16 +50,16 @@ or, with the trust chain being the signing CA and its parents up to the
 root:
 
 ```sh
-mix soot.contracts.build \
-      --signing-ca acme-root \
-      --mqtt MyApp.Device --mqtt MyApp.DeviceShadow \
-      --stream MyApp.Telemetry.Vibration \
-      [--out priv/contracts/current]
+mix soot.contracts.build --signing-ca acme-root [--out priv/contracts/current]
 ```
 
-The bundle only contains the modules you name. Nothing is discovered
-automatically. The broker endpoint and the CRL URLs come from
-configuration:
+The task bundles what the application declares: the telemetry streams
+listed under `config :soot_telemetry, streams: [...]` and the resources
+of the application's Ash domains that use `AshMqtt.Resource` or
+`AshMqtt.Shadow`, and prints which. `--stream MyApp.Telemetry.Vibration`
+and `--mqtt MyApp.Device` (both repeatable) name the modules of one
+kind instead; `--no-discover` bundles only what is named. The broker
+endpoint and the CRL URLs come from configuration:
 
 ```elixir
 config :soot_contracts, broker: [host: "mqtt.example.com", port: 8883, tls: true]

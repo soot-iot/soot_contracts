@@ -6,6 +6,16 @@ and the project adheres to semantic versioning.
 
 ## [Unreleased]
 
+### Changed
+- `mix soot.contracts.build` no longer needs every module named. Without
+  `--stream` it bundles the streams under
+  `config :soot_telemetry, streams: [...]`, without `--mqtt` the
+  resources of the application's Ash domains that use
+  `AshMqtt.Resource` or `AshMqtt.Shadow`, and it prints what it
+  bundled. Naming modules of a kind still replaces the found ones for
+  that kind; `--no-discover` restores the old behaviour (only what is
+  named).
+
 ### Fixed
 - `mix soot_contracts.install` left the project without a migration for
   `bundle_rows` unless `mix ash.codegen` was run by hand, and run after

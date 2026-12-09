@@ -2,8 +2,10 @@ defmodule Mix.Tasks.Soot.Contracts.Build do
   @shortdoc "Assemble + sign + publish a contract bundle"
 
   @moduledoc """
-  Assemble a bundle from the named modules, sign it, and publish it as
-  the current `BundleRow`.
+  Assemble a bundle from the application's telemetry streams and MQTT
+  resources, sign it, and publish it as the current `BundleRow`.
+
+      mix soot.contracts.build --signing-ca <CA-name>
 
       mix soot.contracts.build \\
             --signing-ca <CA-name> \\
@@ -11,6 +13,17 @@ defmodule Mix.Tasks.Soot.Contracts.Build do
             --stream MyApp.Telemetry.Vibration --stream MyApp.Telemetry.Power \\
             [--crl-url https://crl.example.com/root.crl] \\
             [--out priv/contracts/current]
+
+  ## What goes into the bundle
+
+  Without `--stream`, the telemetry streams are the modules listed
+  under `config :soot_telemetry, streams: [...]`, which is also what
+  the backend registers and accepts uploads for. Without `--mqtt`, the
+  MQTT resources are the resources of the application's Ash domains
+  (`config :my_app, ash_domains: [...]`) that use `AshMqtt.Resource` or
+  `AshMqtt.Shadow`. Naming modules of one kind replaces what would be
+  found for that kind; `--no-discover` turns finding off, so the bundle
+  holds exactly the named modules. The task prints what it bundled.
 
   ## Options
 
@@ -21,9 +34,11 @@ defmodule Mix.Tasks.Soot.Contracts.Build do
       is this authority's certificate followed by its parents' up to
       the root; all of them must be `:active`.
     * `--mqtt` (repeatable) — a module using `AshMqtt.Resource` or
-      `AshMqtt.Shadow`.
+      `AshMqtt.Shadow`. Default: see above.
     * `--stream` (repeatable) — a module using
-      `SootTelemetry.Stream.Definition`.
+      `SootTelemetry.Stream.Definition`. Default: see above.
+    * `--no-discover` — bundle only the modules named with `--mqtt` and
+      `--stream`.
     * `--crl-url` — written to `pki/crl_url.txt` in place of the URLs
       derived from `config :ash_pki, crl_base_url:` (one per authority
       in the trust chain, where `AshPki.Plug.CRL` serves them).
@@ -46,7 +61,8 @@ defmodule Mix.Tasks.Soot.Contracts.Build do
     mqtt: [:string, :keep],
     stream: [:string, :keep],
     out: :string,
-    crl_url: :string
+    crl_url: :string,
+    discover: :boolean
   ]
 
   @impl Mix.Task
@@ -62,8 +78,8 @@ defmodule Mix.Tasks.Soot.Contracts.Build do
 
     ca = fetch_ca!(ca_name)
 
-    mqtt = opts |> Keyword.get_values(:mqtt) |> Enum.map(&load_module/1)
-    streams = opts |> Keyword.get_values(:stream) |> Enum.map(&load_module/1)
+    mqtt = modules(opts, :mqtt, &discover_mqtt/0)
+    streams = modules(opts, :stream, &SootTelemetry.streams/0)
 
     bundle =
       SootContracts.Bundle.assemble(
@@ -77,6 +93,8 @@ defmodule Mix.Tasks.Soot.Contracts.Build do
     row = SootContracts.Publisher.publish!(signed, ca)
 
     Mix.shell().info("==> published bundle #{row.fingerprint} (v#{row.version})")
+    Mix.shell().info("    streams: #{list(streams)}")
+    Mix.shell().info("    mqtt:    #{list(mqtt)}")
 
     case Keyword.get(opts, :out) || default_out() do
       nil ->
@@ -87,6 +105,31 @@ defmodule Mix.Tasks.Soot.Contracts.Build do
         Mix.shell().info("    assets written to #{dir}")
     end
   end
+
+  # The modules named with `--<kind>`, or else the ones the application
+  # declares.
+  defp modules(opts, kind, discover) do
+    case {Keyword.get_values(opts, kind), Keyword.get(opts, :discover, true)} do
+      {[], true} -> discover.()
+      {names, _} -> Enum.map(names, &load_module/1)
+    end
+  end
+
+  # Every resource of the project's Ash domains that carries an MQTT
+  # declaration.
+  defp discover_mqtt do
+    app = Mix.Project.config()[:app]
+
+    for domain <- Application.get_env(app, :ash_domains, []),
+        resource <- Ash.Domain.Info.resources(domain),
+        extensions = Spark.extensions(resource),
+        AshMqtt.Resource in extensions or AshMqtt.Shadow in extensions,
+        uniq: true,
+        do: resource
+  end
+
+  defp list([]), do: "(none)"
+  defp list(modules), do: Enum.map_join(modules, ", ", &inspect/1)
 
   defp default_out do
     case Application.get_env(:soot_contracts, :output_dir) do

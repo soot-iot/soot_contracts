@@ -39,6 +39,54 @@ defmodule SootContracts.MixTasksTest do
       assert File.exists?(Path.join(out, "pki/trust_chain.pem"))
     end
 
+    test "without --stream and --mqtt it bundles what the application declares", %{ca: ca} do
+      domains = Application.get_env(:soot_contracts, :ash_domains)
+
+      Application.put_env(
+        :soot_contracts,
+        :ash_domains,
+        domains ++ [SootContracts.Test.Fixtures.Domain]
+      )
+
+      Application.put_env(:soot_telemetry, :streams, [Vibration])
+
+      on_exit(fn ->
+        Application.put_env(:soot_contracts, :ash_domains, domains)
+        Application.delete_env(:soot_telemetry, :streams)
+      end)
+
+      Mix.shell(Mix.Shell.Process)
+      on_exit(fn -> Mix.shell(Mix.Shell.IO) end)
+
+      Mix.Tasks.Soot.Contracts.Build.run(["--signing-ca", ca.name])
+
+      assert_received {:mix_shell, :info, ["    streams: SootContracts.Test.Fixtures.Vibration"]}
+      assert_received {:mix_shell, :info, ["    mqtt:    " <> mqtt]}
+      assert mqtt =~ inspect(Device)
+      assert mqtt =~ inspect(DeviceShadow)
+
+      assets = Publisher.current().assets
+      assert Map.has_key?(assets, "streams/vibration.json")
+      assert Jason.decode!(assets["topics.json"]) |> Map.has_key?(inspect(Device))
+
+      # Naming one kind replaces what is found for that kind only...
+      Mix.Tasks.Soot.Contracts.Build.run(["--signing-ca", ca.name, "--mqtt", inspect(Device)])
+      assert_received {:mix_shell, :info, ["    streams: SootContracts.Test.Fixtures.Vibration"]}
+      assert_received {:mix_shell, :info, ["    mqtt:    SootContracts.Test.Fixtures.Device"]}
+
+      # ...and --no-discover leaves only what is named.
+      Mix.Tasks.Soot.Contracts.Build.run([
+        "--signing-ca",
+        ca.name,
+        "--no-discover",
+        "--mqtt",
+        inspect(Device)
+      ])
+
+      assert_received {:mix_shell, :info, ["    streams: (none)"]}
+      refute Map.has_key?(Publisher.current().assets, "streams/vibration.json")
+    end
+
     test "without --out or :output_dir, only persists in-DB", %{ca: ca} do
       Mix.Tasks.Soot.Contracts.Build.run([
         "--signing-ca",
